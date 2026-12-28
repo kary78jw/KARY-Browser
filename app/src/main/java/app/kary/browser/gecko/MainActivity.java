@@ -32,6 +32,11 @@ public class MainActivity extends Activity {
     private LinearLayout tabsGrid;
     private TextView tabsHeading;
     private final IdentityHashMap<Tab,ImageView> tabPreviewViews=new IdentityHashMap<>();
+    private final IdentityHashMap<Tab,LinearLayout> tabCardViews=new IdentityHashMap<>();
+    private ScrollView tabsScroll;
+    private Tab draggedTab,dropTab;
+    private float dragX,dragY;
+    private final Runnable tabDragScrollTick=this::scrollTabDrag;
     private SharedPreferences prefs;
     private SelfUpdate updater;
     private OfflinePages offlinePages;
@@ -396,7 +401,7 @@ public class MainActivity extends Activity {
         Bitmap image=(Bitmap)result;if(image.getWidth()<=0||image.getHeight()<=0)return;
         float scale=Math.min(1f,Math.min(360f/image.getWidth(),480f/image.getHeight()));
         t.thumbnail=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(image.getWidth()*scale)),Math.max(1,Math.round(image.getHeight()*scale)),true);t.thumbnailUrl=url;
-        ImageView card=tabPreviewViews.get(t);if(card!=null&&tabsDialog!=null&&tabsDialog.isShowing()){card.setPadding(0,0,0,0);card.setImageBitmap(t.thumbnail);card.setScaleType(ImageView.ScaleType.CENTER_CROP);card.setBackgroundColor(Color.WHITE);}
+        ImageView card=tabPreviewViews.get(t);if(card!=null&&tabsDialog!=null&&tabsDialog.isShowing()){card.setPadding(0,0,0,0);card.setImageBitmap(t.thumbnail);card.setScaleType(ImageView.ScaleType.CENTER_CROP);card.setBackground(rounded(BG,16));}
       }),err->{});}catch(RuntimeException ignored){}
     }
     private void showTabs(){
@@ -410,37 +415,108 @@ public class MainActivity extends Activity {
       tabsHeading=text(String.valueOf(tabs.size()),16,INK);tabsHeading.setTypeface(null,Typeface.BOLD);
       GradientDrawable countBox=rounded(Color.TRANSPARENT,8);countBox.setStroke(dp(2),ADDRESS_ICON_COLOR);tabsHeading.setBackground(countBox);
       tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");countSlot.addView(tabsHeading,new FrameLayout.LayoutParams(dp(36),dp(34),Gravity.CENTER));
-      ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+      ScrollView scroll=new ScrollView(this);tabsScroll=scroll;scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setOnDragListener(this::onTabDrag);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
       tabsGrid=column();tabsGrid.setPadding(dp(10),dp(12),dp(10),dp(12));scroll.addView(tabsGrid,new ScrollView.LayoutParams(-1,-2));
       LinearLayout footer=row();footer.setBackgroundColor(tabsBackground);footer.setPadding(dp(14),dp(8),dp(14),dp(8));screen.addView(footer,new LinearLayout.LayoutParams(-1,dp(64)));
       footer.setGravity(Gravity.CENTER);
       TextView plus=action("＋",true,()->{if(tabs.size()<12){d.dismiss();createTab(true,true);}else toast("최대 12개 탭");});
       plus.setTextSize(25);plus.setContentDescription("새 탭");footer.addView(plus,new LinearLayout.LayoutParams(dp(52),dp(48)));
-      d.setOnDismissListener(x->{tabPreviewViews.clear();tabsDialog=null;tabsGrid=null;tabsHeading=null;});
+      d.setOnDismissListener(x->{endTabDrag();tabPreviewViews.clear();tabCardViews.clear();tabsScroll=null;tabsDialog=null;tabsGrid=null;tabsHeading=null;});
       d.setContentView(screen);renderTabGrid();d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setStatusBarColor(tabsBackground);w.setNavigationBarColor(tabsBackground);w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
     }
     private void renderTabGrid(){
       if(tabsGrid==null||tabsDialog==null)return;
-      tabPreviewViews.clear();tabsGrid.removeAllViews();tabsHeading.setText(String.valueOf(tabs.size()));tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");
+      tabPreviewViews.clear();tabCardViews.clear();tabsGrid.removeAllViews();tabsHeading.setText(String.valueOf(tabs.size()));tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");
       final int columns=getResources().getConfiguration().orientation==2?3:2;
       for(int start=0;start<tabs.size();start+=columns){
         LinearLayout rr=row();rr.setGravity(Gravity.TOP);tabsGrid.addView(rr,new LinearLayout.LayoutParams(-1,-2));
         for(int j=0;j<columns;j++){int index=start+j;if(index>=tabs.size()){rr.addView(new View(this),new LinearLayout.LayoutParams(0,dp(225),1));continue;}
-          Tab t=tabs.get(index);LinearLayout card=column();GradientDrawable bg=rounded(BG,18);bg.setStroke(dp(t==active?2:1),t==active?MINT:0xffd7e0e1);card.setBackground(bg);card.setPadding(dp(7),dp(7),dp(7),dp(7));card.setClipToOutline(true);
+          Tab t=tabs.get(index);LinearLayout card=column();tabCardViews.put(t,card);styleTabCard(t);
+          card.setPadding(dp(4),dp(3),dp(4),dp(4));card.setClipToOutline(true);
           LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(225),1);cp.setMargins(dp(5),dp(5),dp(5),dp(7));rr.addView(card,cp);
-          LinearLayout titleBar=row();card.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(39)));
-          String name=t.home?"새 탭":BrowserRules.siteName(t.url,t.title);TextView title=sheetText(name,13,t==active?MINT:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
-          TextView close=text("×",24,MUTED);close.setContentDescription("탭 닫기 "+name);titleBar.addView(close,new LinearLayout.LayoutParams(dp(36),-1));close.setOnClickListener(v->{closeTab(t);renderTabGrid();});
-          ImageView preview=new ImageView(this);preview.setBackground(rounded(PANEL,10));preview.setClipToOutline(true);preview.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+          LinearLayout titleBar=row();titleBar.setPadding(dp(4),0,0,0);card.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(43)));
+          String name=t.home?"새 탭":BrowserRules.siteName(t.url,t.title);TextView title=sheetText(name,14,t==active?MINT_INK:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
+          TextView close=text("×",24,t==active?MINT_INK:MUTED);close.setContentDescription("탭 닫기 "+name);titleBar.addView(close,new LinearLayout.LayoutParams(dp(36),-1));close.setOnClickListener(v->{closeTab(t);renderTabGrid();});
+          ImageView preview=new ImageView(this);preview.setBackground(rounded(BG,16));preview.setClipToOutline(true);preview.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
           if(t.home){preview.setImageResource(R.drawable.ic_launcher);preview.setPadding(dp(35),dp(28),dp(35),dp(28));}
           else if(t.thumbnail!=null&&t.url.equals(t.thumbnailUrl)){preview.setImageBitmap(t.thumbnail);preview.setScaleType(ImageView.ScaleType.CENTER_CROP);}
           else{preview.setImageResource(android.R.drawable.ic_menu_view);preview.setPadding(dp(48),dp(39),dp(48),dp(39));}
           card.addView(preview,new LinearLayout.LayoutParams(-1,0,1));if(!t.home)tabPreviewViews.put(t,preview);
-          TextView domain=sheetText(t==active?"현재 탭":t.deferred?"연결 대기":"",11,MUTED);domain.setSingleLine(true);domain.setEllipsize(android.text.TextUtils.TruncateAt.END);domain.setPadding(dp(4),0,0,0);card.addView(domain,new LinearLayout.LayoutParams(-1,dp(27)));
-          card.setContentDescription(name);
+          card.setContentDescription(name+(t==active?" · 현재 탭":t.deferred?" · 연결 대기":""));
           View.OnClickListener open=v->{Dialog current=tabsDialog;if(current!=null)current.dismiss();handler.post(()->{select(t);if(t.deferred)openDeferred(t);});};
-          card.setOnClickListener(open);title.setOnClickListener(open);preview.setOnClickListener(open);domain.setOnClickListener(open);
+          card.setOnClickListener(open);title.setOnClickListener(open);preview.setOnClickListener(open);
+          View.OnLongClickListener reorder=v->startTabDrag(t,card);
+          card.setOnLongClickListener(reorder);title.setOnLongClickListener(reorder);preview.setOnLongClickListener(reorder);
         }
+      }
+    }
+    // Reorder existing Tab objects only; never detach, recreate or navigate their sessions.
+    private void styleTabCard(Tab t){
+      LinearLayout card=tabCardViews.get(t);if(card==null)return;
+      GradientDrawable outline=rounded(t==active?MINT:0xffdfe7e7,23);
+      if(t==dropTab&&t!=draggedTab)outline.setStroke(dp(3),0xff279e87);
+      card.setBackground(outline);card.setAlpha(t==draggedTab?.48f:1f);
+    }
+    private boolean startTabDrag(Tab t,View card){
+      if(tabsDialog==null||tabsScroll==null||!liveTab(t)||tabs.size()<2)return false;
+      boolean started=card.startDragAndDrop(ClipData.newPlainText("KARY tab",""),new View.DragShadowBuilder(card),t,0);
+      if(started)card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+      return started;
+    }
+    private Tab tabAtDragPoint(){
+      if(tabsScroll==null)return null;
+      int[] origin=new int[2];tabsScroll.getLocationOnScreen(origin);
+      float x=origin[0]+dragX,y=origin[1]+dragY;
+      Tab nearest=null;float distance=Float.MAX_VALUE;
+      // A nearest center also accepts drops in the gaps between cards.
+      for(Tab t:tabs){
+        View card=tabCardViews.get(t);if(card==null||!card.isShown())continue;
+        int[] pos=new int[2];card.getLocationOnScreen(pos);
+        float dx=x-(pos[0]+card.getWidth()/2f),dy=y-(pos[1]+card.getHeight()/2f),d=dx*dx+dy*dy;
+        if(d<distance){nearest=t;distance=d;}
+      }
+      return nearest;
+    }
+    private void setTabDropTarget(Tab target){
+      if(dropTab==target)return;Tab old=dropTab;dropTab=target;styleTabCard(old);styleTabCard(target);
+    }
+    private int dragScrollDirection(){
+      if(tabsScroll==null||draggedTab==null)return 0;
+      int edge=Math.min(dp(54),tabsScroll.getHeight()/4);
+      if(dragY<edge&&tabsScroll.canScrollVertically(-1))return -1;
+      if(dragY>tabsScroll.getHeight()-edge&&tabsScroll.canScrollVertically(1))return 1;
+      return 0;
+    }
+    private void scrollTabDrag(){
+      int direction=dragScrollDirection();if(direction==0)return;
+      tabsScroll.scrollBy(0,direction*dp(13));setTabDropTarget(tabAtDragPoint());
+      handler.postDelayed(tabDragScrollTick,32);
+    }
+    private void endTabDrag(){
+      handler.removeCallbacks(tabDragScrollTick);Tab source=draggedTab,target=dropTab;
+      draggedTab=null;dropTab=null;styleTabCard(source);styleTabCard(target);
+    }
+    private boolean onTabDrag(View view,DragEvent event){
+      switch(event.getAction()){
+        case DragEvent.ACTION_DRAG_STARTED:
+          if(!(event.getLocalState() instanceof Tab)||!liveTab((Tab)event.getLocalState()))return false;
+          draggedTab=(Tab)event.getLocalState();dropTab=draggedTab;styleTabCard(draggedTab);return true;
+        case DragEvent.ACTION_DRAG_ENTERED:return draggedTab!=null;
+        case DragEvent.ACTION_DRAG_LOCATION:
+          if(draggedTab==null)return false;
+          dragX=event.getX();dragY=event.getY();setTabDropTarget(tabAtDragPoint());
+          handler.removeCallbacks(tabDragScrollTick);if(dragScrollDirection()!=0)handler.postDelayed(tabDragScrollTick,32);
+          return true;
+        case DragEvent.ACTION_DRAG_EXITED:
+          handler.removeCallbacks(tabDragScrollTick);setTabDropTarget(null);return true;
+        case DragEvent.ACTION_DROP:
+          if(draggedTab==null)return false;
+          dragX=event.getX();dragY=event.getY();Tab source=draggedTab,target=tabAtDragPoint();
+          endTabDrag();
+          if(TabSessionBinding.moveTo(tabs,source,target)){persistTabs();renderTabGrid();}
+          return true;
+        case DragEvent.ACTION_DRAG_ENDED:endTabDrag();return true;
+        default:return false;
       }
     }
     private void closeTab(Tab t){

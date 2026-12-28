@@ -63,8 +63,8 @@ final class BrowserRules {
  static String siteName(String url,String title){
   String host="";
   try{String h=new URI(url).getHost();if(h!=null)host=h.toLowerCase(Locale.ROOT);}catch(Exception ignored){}
-  String[] domains={"naver.com","youtube.com","youtu.be","ppomppu.co.kr","google.com","google.co.kr","daum.net","kakao.com","kakao.co.kr","coupang.com","instagram.com","facebook.com","github.com","namu.wiki","tistory.com","reddit.com","x.com","twitter.com"};
-  String[] names={"네이버","유튜브","유튜브","뽐뿌","Google","Google","다음","카카오","카카오","쿠팡","Instagram","Facebook","GitHub","나무위키","티스토리","Reddit","X","X"};
+  String[] domains={"cafe.naver.com","quasarzone.com","algumon.com","naver.com","youtube.com","youtu.be","ppomppu.co.kr","google.com","google.co.kr","daum.net","kakao.com","kakao.co.kr","coupang.com","instagram.com","facebook.com","github.com","namu.wiki","tistory.com","reddit.com","x.com","twitter.com"};
+  String[] names={"네이버 카페","퀘이사존","알구몬","네이버","유튜브","유튜브","뽐뿌","Google","Google","다음","카카오","카카오","쿠팡","Instagram","Facebook","GitHub","나무위키","티스토리","Reddit","X","X"};
   for(int i=0;i<domains.length;i++)if(host.equals(domains[i])||host.endsWith("."+domains[i]))return names[i];
   String clean=title==null?"":title.trim();
   if(!clean.isEmpty()&&!clean.equalsIgnoreCase(url)&&!clean.equalsIgnoreCase(host)&&!clean.equalsIgnoreCase(displayAddress(url))&&!clean.matches("(?is)^[a-z][a-z0-9+.-]*://.*"))return clean;

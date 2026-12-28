@@ -23,7 +23,15 @@ public class TabSessionBindingTest {
         check(!TabSessionBinding.shouldResume(true,"https://example.com/"));
         check(!TabSessionBinding.shouldResume(false,null));
         check(TabSessionBinding.shouldResume(false,"https://example.com/"));
-        System.out.println("Tab session binding: 15 checks passed");
+        Object c=new Object(),d=new Object();
+        tabs=new ArrayList<>(Arrays.asList(a,b,c,d));
+        check(TabSessionBinding.moveTo(tabs,a,c)&&tabs.equals(Arrays.asList(b,c,a,d)));
+        check(TabSessionBinding.moveTo(tabs,d,b)&&tabs.equals(Arrays.asList(d,b,c,a)));
+        check(!TabSessionBinding.moveTo(tabs,c,c)&&tabs.equals(Arrays.asList(d,b,c,a)));
+        check(!TabSessionBinding.moveTo(tabs,new Object(),a));
+        check(!TabSessionBinding.moveTo(tabs,a,null));
+        check(tabs.get(2)==c&&tabs.get(3)==a);
+        System.out.println("Tab session binding: 21 checks passed");
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }

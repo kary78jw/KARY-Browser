@@ -24,6 +24,9 @@ final class BrowserRulesTest {
   if (!BrowserRules.bookmarkName("내 영상","https://m.youtube.com/watch?v=123","video title").equals("내 영상")) throw new AssertionError("custom bookmark name");
   if (!BrowserRules.bookmarkName("  ","https://m.naver.com/","page title").equals("네이버")) throw new AssertionError("legacy bookmark name");
   if (!BrowserRules.bookmarkName(" 내 자료 ","https://example.com/","Example").equals("내 자료")) throw new AssertionError("trim bookmark name");
-  System.out.println("BrowserRules: 23 assertions passed");
+  if (!BrowserRules.siteName("https://m.cafe.naver.com/abc","글 제목").equals("네이버 카페")) throw new AssertionError("Naver Cafe");
+  if (!BrowserRules.siteName("https://quasarzone.com/bbs/123","글 제목").equals("퀘이사존")) throw new AssertionError("Quasarzone");
+  if (!BrowserRules.siteName("https://www.algumon.com/","글 제목").equals("알구몬")) throw new AssertionError("Algumon");
+  System.out.println("BrowserRules: 26 assertions passed");
  }
 }
