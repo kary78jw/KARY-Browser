@@ -11,7 +11,16 @@ public class TabSessionBindingTest {
         calls.clear();check(TabSessionBinding.switchTo(a,null,release,attach)&&calls.equals(Arrays.asList("release")));
         calls.clear();check(!TabSessionBinding.switchTo(null,null,release,attach)&&calls.isEmpty());
         check(TabSessionBinding.switchTo(null,a,release,attach)&&calls.equals(Arrays.asList("A")));
-        System.out.println("Tab session binding: 6 checks passed");
+        List<Object> tabs=new ArrayList<>();tabs.add(a);
+        check(TabSessionBinding.isLive(false,false,tabs,a));
+        check(!TabSessionBinding.isLive(false,true,tabs,a));
+        check(!TabSessionBinding.isLive(true,false,tabs,a));
+        tabs.clear();
+        check(!TabSessionBinding.isLive(false,false,tabs,a));
+        tabs.add(b);
+        check(!TabSessionBinding.isLive(false,false,tabs,a));
+        check(TabSessionBinding.isLive(false,false,tabs,b));
+        System.out.println("Tab session binding: 12 checks passed");
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }
