@@ -1054,7 +1054,7 @@ public class MainActivity extends Activity {
       LinearLayout list=column();
       if(fav){Dialog d=sheet("북마크",list,null,false);renderBookmarks(list,d);showSheet(d);return;}
       TextView clear=action("기록 삭제",false,()->{});
-      Dialog d=sheet("방문 기록",list,clear);
+      Dialog d=sheet("방문 기록",list,clear,false);
       clear.setContentDescription("방문 기록 및 모든 탐색 데이터 삭제");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
       if(history.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
       for(int i=history.length()-1;i>=0;i--){JSONObject item=history.optJSONObject(i);if(item==null)continue;TextView label=sheetText(item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
