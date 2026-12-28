@@ -90,11 +90,18 @@ jobs:
         if: steps.plan.outputs.publish == 'true'
         with:
           gradle-version: '9.5.0'
+      - name: Provision Android command-line SDK tools
+        if: steps.plan.outputs.publish == 'true'
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
       - name: Install pinned Android SDK
         if: steps.plan.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "platform-tools"
+          command -v sdkmanager
+          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-37.2" "build-tools;36.0.0" "platform-tools"
       - name: Run host-side offline, browser and release policy tests
         if: steps.plan.outputs.publish == 'true'
         run: |
