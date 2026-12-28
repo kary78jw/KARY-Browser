@@ -42,6 +42,15 @@ final class ResponsiveLayoutTest {
             check(l.navWidth==-1||l.navWidth<w);
             check(l.dialogWidth==-1||l.dialogWidth<w);
         }
+        for(int n=1;n<=12;n++){
+            check(phone.stripTabWidth(n)==0);
+            check(landscape.stripTabWidth(n)==0);
+            check(smallTablet.stripTabWidth(n)>=128&&smallTablet.stripTabWidth(n)<=216);
+            check(wide.stripTabWidth(n)>=128&&wide.stripTabWidth(n)<=216);
+        }
+        check(smallTablet.stripTabWidth(1)==216);
+        check(smallTablet.stripTabWidth(12)==128);
+        check(wide.stripTabWidth(4)==216);
         System.out.println("Responsive layout: "+checks+" checks passed");
     }
     private static void check(boolean ok){checks++;if(!ok)throw new AssertionError("check "+checks);}

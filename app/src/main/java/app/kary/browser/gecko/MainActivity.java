@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private Dialog clearingDialog;
     private final ArrayList<GeckoSession> resetPendingSessions=new ArrayList<>();
     private LinearLayout root,top,bottom,addressField,homePage,homeQuick,homeShortcutsGrid;
+    private TabletTabStrip<Tab> tabletTabStrip;
     private ScrollView homeScroll;
     private int homeColumnsRendered=-1;
     private View refreshControl;
@@ -146,7 +147,7 @@ public class MainActivity extends Activity {
       if(field.width!=fieldWidth||field.weight!=fieldWeight){field.width=fieldWidth;field.weight=fieldWeight;addressField.setLayoutParams(field);}
       int side=next.expanded?Math.max(dp(6),((available>0?available:dp(next.width))-dp(next.navWidth))/2):dp(5);
       if(bottom.getPaddingLeft()!=side||bottom.getPaddingRight()!=side)bottom.setPadding(side,0,side,0);
-      reflowTabGrid();
+      refreshTabletTabs();reflowTabGrid();
     }
     private void widthControl(View view,int width){
       if(view==null)return;ViewGroup.LayoutParams p=view.getLayoutParams();
@@ -251,6 +252,14 @@ public class MainActivity extends Activity {
       setContentView(root);
       root.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);}else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
       bars(false);
+      tabletTabStrip=new TabletTabStrip<>(this,new TabletTabStrip.Adapter<Tab>(){
+        @Override public String title(Tab t){return t.home?"새 탭":BrowserRules.siteName(t.url,t.title);}
+        @Override public void select(Tab t){if(liveTab(t)){if(t!=active)MainActivity.this.select(t);if(t.deferred)openDeferred(t);}}
+        @Override public void close(Tab t){if(liveTab(t))closeTab(t);}
+        @Override public void add(){if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;hideKey();if(tabs.size()<12)createTab(true,true);else toast("최대 12개 탭");}
+        @Override public void move(Tab from,Tab to){if(liveTab(from)&&liveTab(to)&&TabSessionBinding.moveTo(tabs,from,to)){persistTabs();if(tabsGrid!=null)renderTabGrid();}}
+      });
+      root.addView(tabletTabStrip,new LinearLayout.LayoutParams(-1,dp(54)));
       top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));root.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
       LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -746,7 +755,7 @@ public class MainActivity extends Activity {
     }
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||!isHomePage(active))go(homeUrl);}
     private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
-    private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);top.setVisibility(full?View.GONE:View.VISIBLE);bottom.setVisibility(full?View.GONE:View.VISIBLE);progress.setVisibility(full?View.GONE:View.VISIBLE);bars(full);}
+    private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);top.setVisibility(full?View.GONE:View.VISIBLE);bottom.setVisibility(full?View.GONE:View.VISIBLE);progress.setVisibility(full?View.GONE:View.VISIBLE);refreshTabletTabs();bars(full);}
     private void presentAddress(boolean editing){
       if(address==null)return;
       String url=active==null||active.home?"":active.url;
@@ -757,7 +766,8 @@ public class MainActivity extends Activity {
       if(!shown.equals(address.getText().toString()))address.setText(shown);
       if(editing)address.selectAll();else address.scrollTo(0,0);
     }
-    private void sync(){if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
+    private void refreshTabletTabs(){if(tabletTabStrip!=null&&!closing)tabletTabStrip.update(responsive,fullscreen||clearingBrowsingData,tabs,active);}
+    private void sync(){refreshTabletTabs();if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
     private void captureTabPreview(Tab t){
       if(closing||t==null||t!=active||t.home||t.deferred||gecko==null||gecko.getSession()!=t.session||!gecko.isAttachedToWindow())return;
       String url=t.url;int generation=++t.previewGeneration;
@@ -966,6 +976,7 @@ public class MainActivity extends Activity {
       if(saved.length()>0&&!forReset)edit.remove(BLANK_AFTER_RESET);
     }
     private void persistTabs(){
+      refreshTabletTabs();
       if(restoringTabs||closing||clearingBrowsingData||prefs==null||active==null||prefs.getBoolean(RESET_PENDING,false))return;
       try{String previous=lastTabSnapshot;SharedPreferences.Editor edit=prefs.edit();saveTabSnapshot(edit,false);if(!lastTabSnapshot.equals(previous))edit.apply();}catch(JSONException ignored){}
     }
@@ -1077,7 +1088,7 @@ public class MainActivity extends Activity {
       setIntent(new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN));
       hideKey();if(tabsDialog!=null)tabsDialog.dismiss();tabPreviewViews.clear();
       if(fullscreen)setFull(false);
-      ArrayList<Tab> oldTabs=new ArrayList<>(tabs);tabs.clear();active=null;mediaOwner=null;
+      ArrayList<Tab> oldTabs=new ArrayList<>(tabs);tabs.clear();active=null;mediaOwner=null;refreshTabletTabs();
       if(gecko.getSession()!=null)gecko.releaseSession();gecko.setVisibility(View.INVISIBLE);removeHomePanel();
       presentAddress(false);progress.setAlpha(0);
       boolean closedSessions=true;

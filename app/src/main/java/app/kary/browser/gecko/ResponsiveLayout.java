@@ -37,6 +37,10 @@ final class ResponsiveLayout {
         menuWidth=expanded?Math.min(292,width-24):Math.min(236,Math.max(1,width-16));
         menuRowHeight=expanded?56:52;
     }
+    // Fixed plus button and padding stay visible; overflow scrolls horizontally.
+    int stripTabWidth(int count){
+        return expanded?clamp((width-78)/Math.max(1,count)-6,128,216):0;
+    }
     int readableWidth(int cap){
         return expanded?Math.min(cap,width-32):-1;
     }
