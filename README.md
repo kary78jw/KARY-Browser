@@ -1,0 +1,126 @@
+# KARY Browser 2.0 — GeckoView
+A separate, native Android browser; the original WebView version is not overwritten.
+
+- Package: `app.kary.browser.gecko`, version 2.0.9, ARM64 (Galaxy S23 and similar Android devices).
+- Actual Mozilla GeckoView 162.0.20261218144139, not Android WebView.
+- uBlock Origin 1.78.2, bundled from Mozilla Add-ons, default on.
+- Video Background Play Fix 1.8.1, bundled from Mozilla Add-ons, default on.
+- Native media session foreground service for ongoing playback, with pause/play and stop.
+- Native full-screen delegate switches to landscape and restores previous orientation on exit.
+- Bright KARY interface, search/URL field, home, tabs, bookmarks, browsing history.
+- The extension settings dialog shows install/enable errors explicitly. If a site is broken by blocking, disable the blocker and reload.
+
+## Build
+Use JDK 17+ (tested source compilation on JDK 21), Android SDK platform 37.2, build-tools 36.0.0, and Gradle 9.5.0.
+Run `gradle :app:assembleDebug`. Gradle resolves the actual GeckoView and transitive dependencies from Google's Maven repository, Maven Central, and Mozilla Maven. The signing secret is not included. For a release use your own keystore. 
+
+## Device test checklist
+1. Open the browser and check both extension settings say enabled. Open a normal site and compare with blocker off, then enable again.
+2. On YouTube, start playback of content you have permission to play; test initial and mid-video ads, navigation to another video, and normal page playback.
+3. Switch to the home screen and lock the phone; observe whether playback continues; test notification playback controls.
+4. Enter and leave fullscreen; verify landscape and restoration. Test browser navigation and tabs.
+
+The extensions and callbacks are implemented, but actual website behavior is not guaranteed. YouTube may change its player, advertisement delivery or background playback restrictions. Real Android hardware and network playback tests are required. Unlike the previous app, this initial test build does not yet include its full file-upload/download workflows or migration of existing local history.
+
+## Third-party licensing
+See `app/src/main/assets/licenses/THIRD_PARTY.txt`. Both unmodified extension packages, their bundled licenses, and uBlock Origin corresponding upstream source archive are included. GeckoView is MPL-2.0; exact upstream source revision is linked in the notices. This is not a Brave, Mozilla or uBlock Origin official product. 
+
+## 2.0.1 design update
+Shield K launcher icon (white and mint on charcoal); browser engine and behavior unchanged.
+
+## 2.0.2
+Shield K home logo; custom outline bottom navigation and KARY bottom sheets for menu, tabs, bookmarks, history and settings.
+
+## 2.0.3
+Closed shield outline with mint connectors, shared by launcher and home logo.
+
+## 2.0.4
+Shield K ad-block control. Blank home with persistent user-defined website shortcuts, add from home or current page, long press to edit/delete.
+
+## 2.0.5
+Address bar bookmark star: tap to add/remove the current page, long press to open the bookmark list, tap on home to open the list. Saved pages show a filled mint star.
+
+Home: remove the + tile; added shortcuts remain visible. Use menu → 홈에 추가 to register new websites.
+
+Top bar: Shield K placed to the left of the address field; full 44 dp height matches the field, with a 6 dp gap.
+
+Home: a single search/address field above the saved shortcut grid. Submit using the keyboard or search icon.
+
+Home search: fixed YouTube, NAVER and PPOMPPU shortcut row below search; manually registered shortcuts remain below it.
+
+Delivery: app Java sources compiled and dex merged into the existing packaged GeckoView engine; signed APK verified. Full Gradle rebuild and physical-device runtime testing were not performed.
+
+## 2.0.6
+Removed the magnifying glass from the top address field, retained home search icon. Rounded custom bookmark star with thicker 2.5dp stroke, filled mint when saved.
+
+Tabs: full-screen scrollable card grid, cached in-memory previews via GeckoView capturePixels, active tab border, per-card close, new tab and confirmed close all. Preview failures show a fallback icon. No private mode added.
+
+Homepage: fixed https://m.naver.com/ for launch, new tabs, and Home button. Custom home shortcut data remains stored but is no longer displayed.
+
+Homepage is configurable in Settings → 홈페이지. NAVER is the default and can be restored. The chosen address is retained across launches and applies to launch, new tabs, and the Home button.
+
+Delivery: compiled the updated app classes against API signatures verified in the previous GeckoView APK, merged into the existing GeckoView package, and signed with the original key. Full Gradle rebuild and physical-device runtime testing were not performed.
+
+## 2.0.7 interface updates
+Bookmark star moved to the left of the address text. Refresh and bookmark icons share a 24dp drawing area, 2.5dp rounded strokes, 38dp touch width, and softer slate-gray color; saved bookmarks retain mint highlighting.
+
+Bottom menu: a compact, headerless two-row, four-column white sheet with consistent outline icons; no tile backgrounds or redundant title. All eight existing actions remain enabled.
+
+Active-state accents: existing KARY mint (#087D70) for checked settings switches, enabled status text, active menu icons and labels (saved page, landscape mode and enabled ad blocker). Inactive items remain neutral gray; toggles use a pale mint track.
+
+Address bar: rounded rectangular 9dp corners, Shield K inside left of bookmark and address. Original shield geometry drawn without black background, mint active and gray inactive. Compact anchored shield popup offers ad-block toggle (immediate save/apply), actual status, and advanced settings; general settings remain in bottom menu.
+
+Tabs: removed the close-all action and moved the mint new-tab plus button from the header to the bottom center. Individual tab close and 12-tab limit remain.
+
+Tabs: centered count header shows the number alone in a small rounded rectangular outline, with accessibility label and dynamic count updates.
+
+Delivery 2.0.7: updated Java app classes compiled and merged with the retained GeckoView package. Signed using a NEW signing key; the older signed APK cannot be updated in place. Existing app data should be backed up before uninstalling. Full Gradle rebuild and physical-device runtime tests were not performed. Signing key is not contained in this source archive.
+
+Next source-only update: the Shield K address-bar icon now toggles bookmarks; long press opens the bookmark list. The separate star button was removed. Saved pages show the shield in mint, unsaved pages gray. Ad-block controls remain in general settings and the bottom menu advanced settings. Not built.
+
+## 2.0.8 — 자체 업데이트
+- 기존 KARY Browser 2.0.7 패키지 ID와 서명키 유지, versionCode 9.
+- 설정 → 업데이트 관리 / 앱 정보 → 업데이트 관리. 설치 버전, GeckoView, uBlock Origin 및 백그라운드 확장 버전 표시.
+- HTTPS 배포 정보 수동 확인, 등록된 주소가 있을 때 앱을 열거나 전경에 돌아올 때 최대 하루 한 번 자동 확인. 백그라운드 자동 설치는 하지 않음.
+- 사용자가 직접 APK 다운로드를 시작하면 응답 크기와 SHA-256, Android 패키지 ID, 설치된 앱의 동일한 서명 인증서, 더 높은 버전 코드, 배포판 이름/코드를 검증. APK 파일 선택을 통한 로컬 업데이트도 지원(공식 배포 정보가 없어 SHA-256 비교는 자체 무결성 저장/재검증 방식).
+- 검증 파일은 앱 내부 저장소에 보관하고 Android 시스템 설치 프로그램에 읽기 URI만 부여. 시스템 설치 승인 필요. 기존 즐겨찾기, 기록, 설정과 앱의 Gecko 프로필을 유지하도록 인플레이스 업데이트.
+- 열린 HTTP(S) 탭의 URL 및 제목과 활성 탭 위치 복원. 탭 목록에서 완전히 로드된 다른 웹 탭 선택 시 새로고침. 탭 버튼 길게 누르면 새 탭.
+- 밝은 민트(#65DDC5) 포인트. 내장 엔진/확장 실제 버전은 변경하지 않음.
+
+### 배포 서버 설정
+실제 배포용 GitHub Releases 또는 HTTPS 파일 호스트는 이어서 등록해야 합니다. 임의의 공개 저장소나 존재하지 않는 URL을 앱에 기본으로 설정하지 않았습니다.
+1. 새 버전을 만들 때 app/build.gradle에서 versionCode를 증가시키고 versionName을 갱신합니다. GeckoView/확장 변경 시 app/src/main/assets/kary-engine-versions.json도 실제 버전에 맞춰 갱신합니다.
+2. 이전 KARY 2.0.7과 같은 키로 서명한 단일 APK를 준비합니다. 개인 서명키 및 pass 파일은 절대 배포하지 마세요.
+3. APK를 HTTPS에서 직접 다운로드할 수 있는 위치에 올립니다.
+4. Android SDK build-tools의 aapt 및 apksigner를 PATH에 추가하고 Python 3.11+에서 다음을 실행합니다:
+   ```bash
+   python3 tools/make_update_manifest.py /path/to/KARY-Browser-Gecko.apk \
+     'https://YOUR-HOST/PATH/KARY-Browser-Gecko.apk' -o update.json --notes '업데이트 내용'
+   ```
+   이 도구는 APK의 서명, 패키지, 버전, 크기, SHA-256 및 패키지에 포함된 확장 버전을 검사합니다. 예시 주소는 실제 배포 주소가 아닙니다.
+5. update.json을 HTTPS 호스트의 고정 주소에 올립니다. APK 업로드가 완료된 후 JSON을 게시해야 합니다. GitHub Releases를 사용하는 경우 릴리스 asset에 APK와 update.json을 넣고 latest release의 고정 다운로드 주소를 등록할 수 있습니다.
+6. 앱의 설정 → 업데이트 관리 → 배포 주소에 update.json의 실제 HTTPS 주소를 입력하고 저장하세요. 자동 확인을 켜거나 수동으로 업데이트 확인을 누른 후 다운로드와 설치를 승인합니다. 배포 주소가 미등록이면 자동 확인을 하지 않습니다.
+
+업데이트 서버를 운영하지 않는 경우: 새로 서명된 APK를 기기에 저장한 다음 설정 → 업데이트 관리 → 저장된 APK 선택하여 업데이트를 사용합니다.
+
+### 시험
+- tests/UpdatePolicyTest.java: HTTPS/버전/파일 크기/SHA-256/파일 경로 정책 단위 테스트.
+- 실제 기기에서: 2.0.7에서 2.0.8 설치 및 설정 유지, 업데이터 주소 등록 및 2.0.9 새 릴리스 다운로드, 해시 불일치/다른 서명/동일·이전 버전의 차단, 설치 권한 거부/재시도, 네트워크 중단, 재시작 시 탭 복원을 시험합니다.
+- 엔진 교체는 APK에 최신 GeckoView 라이브러리를 포함해 빌드하는 방식이며, 내장 확장도 같은 배포판의 자산으로 갱신합니다. uBlock의 필터 업데이트는 원래 확장 자체 기능에 맡깁니다. 앱은 직접 GeckoView 바이너리를 교체하지 않습니다.
+
+### Delivery 2.0.8 verification
+The updated app Java classes were compiled against Android API 35 and existing GeckoView API signatures, merged with the retained GeckoView DEX, and signed with the 2.0.7 signing key. APK manifest (package, version, install permission and non-exported provider), aligned ZIP, certificate, 24 update policy tests, 5 browser rule assertions, all bundled extension resources, and generated release manifest were verified. Full Gradle rebuild and physical Android device tests were not run; a deployment endpoint has not been provisioned.
+
+
+## 2.0.9 — 오프라인 페이지와 자동 빌드·배포
+- 하단 메뉴: 현재 페이지 추가(GeckoSession.saveAsPdf로 원본 세션의 전체 인쇄용 PDF 저장), 저장한 페이지(별도 영구 목록).
+- 탭 화면: 왼쪽 뒤로가기와 대칭인 오른쪽 화살표 → 저장한 페이지. 목록에서 닫으면 탭 화면으로 복귀.
+- 저장본 목록: 실제 페이지 미리보기, 제목, 도메인, 저장 일시, 용량, 쪽수, 길게 누르기 메뉴 및 삭제 확인. 인터넷 없이 Android PdfRenderer로 페이지를 읽습니다. 원본 버튼을 눌러야 온라인 페이지를 다시 엽니다.
+- 오프라인 저장본은 앱 내부의 읽기 전용 PDF 스냅샷이며, 인쇄 CSS에 따라 웹사이트 배치가 달라질 수 있습니다. 입력 폼/동영상/실시간 동작, 저장 당시 아직 로딩되지 않은 요소는 보존되지 않습니다. 최대 128 MiB / 1000쪽. 저장본은 온라인 탭 자동 새로고침에서 제외됩니다.
+- 2.0.8의 탭 버튼 길게 누르기, 탭 전환 시 새로고침, 웹 탭 복원, 실드 즐겨찾기, 밝은 민트색, 동일 서명 자체 업데이트를 유지합니다.
+- .github/workflows/kary-release.yml: 안정판 구성 요소의 정기 확인, 버전 증가, 호스트 단위 테스트, Gradle 빌드/lint, 무결성·서명 검사, 성공 후 GitHub Releases 자동 게시. 변경 없는 릴리스는 생략합니다. 새 API/확장 권한이나 서명 문제가 발생하면 배포를 중단합니다.
+- GitHub 저장소 주소나 사용자/저장소 형식을 앱에 입력하면 Latest의 update.json 주소로 변환합니다. 자동 빌드된 APK의 기본 채널 주소는 실제 GitHub 저장소로 설정됩니다.
+- 초기 GitHub 연결 및 비밀 등록 절차는 release/GITHUB-SETUP.md를 참조합니다. 서명키는 소스에 포함하지 않습니다. 현재 실제 GitHub 저장소, Secrets 및 라이브 배포는 미연결입니다.
+
+### Delivery 2.0.9 verification
+Verified Java compilation against Android API 35 and the GeckoView APIs present in the real 2.0.8 package (including saveAsPdf), DEX merge, versionCode 10, same release signing certificate, package verification, original engine/add-on bytes, 30 update policy checks, 19 offline archive checks, 5 browser rule checks, 6 automation tests, GitHub workflow YAML/shell syntax and generated release manifest. The APK retains the previous GeckoView engine rather than fetching a new one in this restricted build environment. Full Gradle/Actions remote execution and physical Android device offline/installation testing have not been performed. Actual GitHub distribution remains unconnected.
