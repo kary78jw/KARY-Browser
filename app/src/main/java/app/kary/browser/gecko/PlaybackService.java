@@ -21,7 +21,16 @@ public class PlaybackService extends Service {
         if(instance!=null)instance.render();
         else if(play&&mayStart)try{c.startForegroundService(new Intent(c,PlaybackService.class));}catch(RuntimeException ignored){}
     }
-    static void clear(Context c){engine=null;playing=false;if(instance!=null)instance.stopSelf();else c.stopService(new Intent(c,PlaybackService.class));}
+    static void clear(Context c){
+        engine=null;playing=false;title="KARY Browser";
+        if(instance!=null){
+            instance.handler.removeCallbacksAndMessages(null);
+            if(instance.system!=null){instance.system.setMetadata(null);instance.system.setPlaybackState(null);instance.system.setActive(false);}
+            instance.stopForeground(STOP_FOREGROUND_REMOVE);instance.stopSelf();
+        }else c.stopService(new Intent(c,PlaybackService.class));
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        if(manager!=null)manager.cancel(ID);
+    }
     @Override public void onCreate(){
         super.onCreate(); instance=this;
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -43,6 +52,7 @@ public class PlaybackService extends Service {
     private PendingIntent command(String action,int id){return PendingIntent.getService(this,id,new Intent(this,PlaybackService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);}
     private void render(){
         if(system==null)return;
+        system.setActive(true);
         system.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());
         system.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_STOP)
             .setState(playing?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,PlaybackState.PLAYBACK_POSITION_UNKNOWN,playing?1f:0f).build());
