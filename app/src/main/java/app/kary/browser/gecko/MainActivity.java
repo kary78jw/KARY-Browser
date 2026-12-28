@@ -20,11 +20,12 @@ public class MainActivity extends Activity {
     private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff142326,MUTED=0xff637478,MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private static final String DEFAULT_HOME_URL="https://m.naver.com/";
     private String homeUrl=DEFAULT_HOME_URL;
-    private static final String[] EXT_PATH={"ublock","background-play"};
-    private static final String[] EXT_ID={"uBlock0@raymondhill.net","video-bg-play@timdream.org"};
-    private final WebExtension[] extensions=new WebExtension[2];
-    private final boolean[] extBusy={true,true};
-    private boolean[] desired={true,true};
+    private static final int CHZZK_EXT=2;
+    private static final String[] EXT_PATH={"ublock","background-play","chzzk-filter"};
+    private static final String[] EXT_ID={"uBlock0@raymondhill.net","video-bg-play@timdream.org","chzzk-filter@kary.browser"};
+    private final WebExtension[] extensions=new WebExtension[EXT_PATH.length];
+    private final boolean[] extBusy={true,true,true};
+    private boolean[] desired={true,true,true};
     private Switch[] settingSwitches;
     private boolean syncingSettingSwitches;
     private final ArrayList<Tab> tabs=new ArrayList<>();
@@ -76,6 +77,7 @@ public class MainActivity extends Activity {
       super.onCreate(state);
       prefs=getSharedPreferences("browser",MODE_PRIVATE);
       desired[0]=prefs.getBoolean("adblock",true);desired[1]=prefs.getBoolean("background",true);
+      desired[CHZZK_EXT]=prefs.getBoolean("chzzk_filter",true);
       history=read("history");bookmarks=read("bookmarks");shortcuts=read("home_shortcuts");String configured=shortcutUrl(prefs.getString("home_url",DEFAULT_HOME_URL));homeUrl=configured.isEmpty()?DEFAULT_HOME_URL:configured;
       dnsPolicy=new SecureDnsPolicy(prefs.getBoolean("secure_dns",true),prefs.getBoolean("dns_auto_retry",true),
         SecureDnsPolicy.Provider.parse(prefs.getString("dns_provider","CLOUDFLARE")));
@@ -186,7 +188,23 @@ public class MainActivity extends Activity {
     private void hideKey(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();}
     private void setupExtensions(){
       WebExtensionController ctl=runtime.getWebExtensionController();
-      for(int i=0;i<2;i++){final int n=i;ctl.ensureBuiltIn("resource://android/assets/"+EXT_PATH[n]+"/",EXT_ID[n]).accept(e->runOnUiThread(()->{if(closing)return;extensions[n]=e;bindExtension(e);applyExtension(n);}),err->runOnUiThread(()->{if(closing)return;extBusy[n]=false;refreshSettingSwitch(n);sync();resumePending();if(settingSwitches!=null)toast(labelsForExtension(n)+" 준비 실패");}));}
+      for(int i=0;i<EXT_PATH.length;i++){
+        final int n=i;
+        try{ctl.ensureBuiltIn("resource://android/assets/"+EXT_PATH[n]+"/",EXT_ID[n]).accept(e->runOnUiThread(()->{
+          if(closing)return;
+          if(e==null||e.metaData==null){extensionPrepareFailed(n);return;}
+          extensions[n]=e;
+          if(n!=CHZZK_EXT)bindExtension(e); // The site filter has no tab-management permissions.
+          applyExtension(n);
+        }),err->runOnUiThread(()->extensionPrepareFailed(n)));}
+        catch(RuntimeException e){extensionPrepareFailed(n);}
+      }
+    }
+    private void extensionPrepareFailed(int i){
+      if(closing)return;
+      extBusy[i]=false;refreshSettingSwitch(i);sync();
+      if(i==0)reconcileChzzkExtension();
+      resumePending();toast(labelsForExtension(i)+" 준비 실패");
     }
     private void setupOfflineCapture(){
       runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/offline-capture/",OfflineCapture.ID).accept(e->runOnUiThread(()->{
@@ -203,15 +221,30 @@ public class MainActivity extends Activity {
       @Override public GeckoResult<AllowOrDeny> onCloseTab(WebExtension x,GeckoSession s){handler.post(()->closeTab(t));return GeckoResult.fromValue(AllowOrDeny.ALLOW);}
       @Override public GeckoResult<AllowOrDeny> onUpdateTab(WebExtension x,GeckoSession s,WebExtension.UpdateTabDetails d){if(Boolean.TRUE.equals(d.active))handler.post(()->select(t));return GeckoResult.fromValue(AllowOrDeny.ALLOW);}
     });}
-    private String labelsForExtension(int i){return i==0?"광고 차단":"백그라운드 재생";}
-    private String extensionPref(int i){return i==0?"adblock":"background";}
+    private String labelsForExtension(int i){return i==0?"광고 차단":i==CHZZK_EXT?"치지직 전용 광고 차단":"백그라운드 재생";}
+    private String extensionPref(int i){return i==0?"adblock":i==CHZZK_EXT?"chzzk_filter":"background";}
+    private boolean extensionTarget(int i){
+      return i!=CHZZK_EXT?desired[i]:ChzzkFilterPolicy.target(desired[0],extBusy[0],extensionEnabled(0),desired[CHZZK_EXT]);
+    }
+    // A slow site-specific add-on must not delay unrelated websites.
+    private boolean extensionsBusyFor(String url){return extBusy[0]||extBusy[1]||(extBusy[CHZZK_EXT]&&ChzzkFilterPolicy.isChzzkPage(url));}
+    private void reconcileChzzkExtension(){
+      refreshSettingSwitch(CHZZK_EXT);
+      WebExtension e=extensions[CHZZK_EXT];
+      if(!extBusy[CHZZK_EXT]&&e!=null&&e.metaData!=null&&e.metaData.enabled!=extensionTarget(CHZZK_EXT))
+        applyExtension(CHZZK_EXT);
+    }
     private void refreshSettingSwitch(int i){
       if(settingSwitches==null||settingSwitches[i]==null)return;
       Switch sw=settingSwitches[i];
       boolean ready=extensions[i]!=null&&extensions[i].metaData!=null;
       syncingSettingSwitches=true;
-      try{sw.setChecked(extBusy[i]?desired[i]:ready&&extensions[i].metaData.enabled);sw.setEnabled(ready&&!extBusy[i]);}
-      finally{syncingSettingSwitches=false;}
+      try{
+        boolean actual=ready&&extensions[i].metaData.enabled;
+        sw.setChecked(extBusy[i]?extensionTarget(i):actual);
+        sw.setEnabled(ready&&!extBusy[i]&&(i!=CHZZK_EXT||ChzzkFilterPolicy.canToggle(extBusy[0],extensionEnabled(0),actual)));
+      }finally{syncingSettingSwitches=false;}
+      if(i==0)refreshSettingSwitch(CHZZK_EXT);
     }
     private void updateBackgroundPlaybackSetting(){
       if(!desired[1]){
@@ -222,41 +255,45 @@ public class MainActivity extends Activity {
     private void requestExtensionSetting(int i,boolean enabled){
       if(syncingSettingSwitches||closing)return;
       if(extBusy[i]||extensions[i]==null||extensions[i].metaData==null){refreshSettingSwitch(i);return;}
+      if(i==CHZZK_EXT&&enabled&&(!desired[0]||!extensionEnabled(0))){refreshSettingSwitch(i);return;}
       if(desired[i]==enabled&&extensions[i].metaData.enabled==enabled)return;
       desired[i]=enabled;prefs.edit().putBoolean(extensionPref(i),enabled).apply();
       if(i==1)updateBackgroundPlaybackSetting();
+      if(i==0)reconcileChzzkExtension();
       applyExtension(i);
     }
     private void extensionApplyFailed(int i,WebExtension previous){
       if(closing)return;
       extBusy[i]=false;
       // Restore the last confirmed engine state rather than leaving a misleading switch.
-      if(previous!=null&&previous.metaData!=null){
+      if(previous!=null&&previous.metaData!=null&&(i!=CHZZK_EXT||desired[0]&&extensionEnabled(0))){
         desired[i]=previous.metaData.enabled;prefs.edit().putBoolean(extensionPref(i),desired[i]).apply();
         if(i==1)updateBackgroundPlaybackSetting();
       }
-      refreshSettingSwitch(i);sync();resumePending();toast(labelsForExtension(i)+" 설정을 적용하지 못했습니다.");
+      refreshSettingSwitch(i);sync();
+      if(i==0)reconcileChzzkExtension();
+      resumePending();toast(labelsForExtension(i)+" 설정을 적용하지 못했습니다.");
     }
     private void applyExtension(int i){
       WebExtension e=extensions[i];
-      if(e==null){extBusy[i]=false;refreshSettingSwitch(i);sync();return;}
+      if(e==null){extBusy[i]=false;refreshSettingSwitch(i);sync();if(i==0)reconcileChzzkExtension();resumePending();return;}
       extBusy[i]=true;refreshSettingSwitch(i);sync();
-      boolean target=desired[i];
-      if(e.metaData!=null&&e.metaData.enabled==target){extBusy[i]=false;refreshSettingSwitch(i);sync();resumePending();return;}
+      boolean target=extensionTarget(i);
+      if(e.metaData!=null&&e.metaData.enabled==target){extBusy[i]=false;refreshSettingSwitch(i);sync();if(i==0)reconcileChzzkExtension();resumePending();return;}
       WebExtensionController ctl=runtime.getWebExtensionController();
       try{
         (target?ctl.enable(e,WebExtensionController.EnableSource.USER):ctl.disable(e,WebExtensionController.EnableSource.USER)).accept(x->runOnUiThread(()->{
           if(closing)return;
           if(x==null||x.metaData==null){extensionApplyFailed(i,e);return;}
-          extensions[i]=x;bindExtension(x);extBusy[i]=false;
+          extensions[i]=x;if(i!=CHZZK_EXT)bindExtension(x);extBusy[i]=false;
           if(x.metaData.enabled!=target){extensionApplyFailed(i,x);return;}
-          if(desired[i]!=target){applyExtension(i);return;}
-          refreshSettingSwitch(i);sync();resumePending();
+          if(extensionTarget(i)!=target){applyExtension(i);return;}
+          refreshSettingSwitch(i);sync();if(i==0)reconcileChzzkExtension();resumePending();
         }),err->runOnUiThread(()->extensionApplyFailed(i,e)));
       }catch(RuntimeException err){extensionApplyFailed(i,e);}
     }
     private boolean liveTab(Tab t){return TabSessionBinding.isLive(closing,clearingBrowsingData,tabs,t);}
-    private void resumePending(){if(extBusy[0]||extBusy[1]||captureBusy||closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;for(Tab t:new ArrayList<>(tabs)){if(!TabSessionBinding.shouldResume(t.deferred,t.pendingUrl))continue;String u=t.pendingUrl;t.pendingUrl=null;if(t==active)go(u);else if(t.session.isOpen()){t.home=false;t.url=u;t.title=u;t.progress=1;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;t.dnsAttempt.begin(u,dnsPolicy.active,true);t.session.loadUri(u);}}}
+    private void resumePending(){if(extBusy[0]||extBusy[1]||captureBusy||closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;for(Tab t:new ArrayList<>(tabs)){if(!TabSessionBinding.shouldResume(t.deferred,t.pendingUrl))continue;String u=t.pendingUrl;if(extensionsBusyFor(u))continue;t.pendingUrl=null;if(t==active)go(u);else if(t.session.isOpen()){t.home=false;t.url=u;t.title=u;t.progress=1;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;t.dnsAttempt.begin(u,dnsPolicy.active,true);t.session.loadUri(u);}}}
     private Tab createTab(boolean open,boolean select){
       Tab t=new Tab();tabs.add(t);
       t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
@@ -296,10 +333,10 @@ public class MainActivity extends Activity {
         @Override public void onStop(GeckoSession s,MediaSession m){clearMedia(t);}
         @Override public void onDeactivated(GeckoSession s,MediaSession m){clearMedia(t);}
       });
-      for(WebExtension e:extensions)if(e!=null)bindTabExtension(t,e);
+      for(int i=0;i<CHZZK_EXT;i++)if(extensions[i]!=null)bindTabExtension(t,extensions[i]);
       offlineCapture.bind(t.session);
       if(open)t.session.open(runtime);
-      if(select&&open){t.home=false;t.url=homeUrl;t.title=shortcutName(homeUrl);t.progress=1;select(t);if(extBusy[0]||extBusy[1]||captureBusy)t.pendingUrl=homeUrl;else go(homeUrl);}
+      if(select&&open){t.home=false;t.url=homeUrl;t.title=shortcutName(homeUrl);t.progress=1;select(t);if(extensionsBusyFor(homeUrl)||captureBusy)t.pendingUrl=homeUrl;else go(homeUrl);}
       else if(select)select(t);else sync();persistTabs();return t;
     }
     private int dnsMode(){return dnsPolicy.enabled?GeckoRuntimeSettings.TRR_MODE_FIRST:GeckoRuntimeSettings.TRR_MODE_DISABLED;}
@@ -588,7 +625,7 @@ public class MainActivity extends Activity {
     }
     private void go(String url){if(!BrowserRules.webUrl(url)||active==null||!liveTab(active)||prefs.getBoolean(RESET_PENDING,false))return;Tab t=active;
       if(t.deferred){t.deferred=false;t.home=false;t.url=url;t.title=BrowserRules.siteName(url,t.title);t.pendingUrl=url;t.progress=1;if(!t.session.isOpen())t.session.open(runtime);select(t);}
-      if(extBusy[0]||extBusy[1]||captureBusy){t.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}
+      if(extensionsBusyFor(url)||captureBusy){t.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}
       hideKey();t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;t.dnsAttempt.begin(url,dnsPolicy.active,true);select(t);t.session.loadUri(url);sync();persistTabs();}
     private boolean isHomePage(Tab t){
       if(t==null||t.home)return true;
@@ -1074,12 +1111,12 @@ public class MainActivity extends Activity {
       });
     }
     private void settings(){
-      LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생"};
+      LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생","치지직 전용 광고 차단"};
       list.setFocusableInTouchMode(true);addHomepageSetting(list);list.requestFocus();
-      Switch[] switches=new Switch[2];settingSwitches=switches;
-      for(int i=0;i<2;i++){
+      Switch[] switches=new Switch[EXT_PATH.length];settingSwitches=switches;
+      for(int i:new int[]{0,CHZZK_EXT,1}){
         final int n=i;Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);
-        tintSettingSwitch(sw);sw.setPadding(dp(12),dp(2),dp(12),dp(2));
+        tintSettingSwitch(sw);sw.setPadding(dp(i==CHZZK_EXT?24:12),dp(2),dp(12),dp(2));
         switches[i]=sw;refreshSettingSwitch(i);sw.setOnCheckedChangeListener((button,checked)->requestExtensionSetting(n,checked));
         list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
       }
