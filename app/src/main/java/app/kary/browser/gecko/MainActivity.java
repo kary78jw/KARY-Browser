@@ -165,11 +165,14 @@ public class MainActivity extends Activity {
     private TextView sheetText(String label,int size,int color){TextView t=text(label,size,color);t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);t.setPadding(dp(12),0,dp(12),0);return t;}
     private TextView action(String label,boolean primary,Runnable run){TextView t=text(label,15,primary?MINT_INK:INK);t.setBackground(rounded(primary?MINT:PANEL,14));t.setOnClickListener(v->run.run());return t;}
     private Dialog sheet(String title,LinearLayout body){return sheet(title,body,null);}
-    private Dialog sheet(String title,LinearLayout body,View footer){
+    private Dialog sheet(String title,LinearLayout body,View footer){return sheet(title,body,footer,true);}
+    private Dialog sheet(String title,LinearLayout body,View footer,boolean showClose){
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
       LinearLayout outer=column();outer.setPadding(dp(16),dp(8),dp(16),dp(16));outer.setBackground(rounded(BG,24));
       View grip=new View(this);grip.setBackground(rounded(0xffc4cece,3));LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(dp(36),dp(4));gp.gravity=Gravity.CENTER_HORIZONTAL;outer.addView(grip,gp);
-      LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(56),1));TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setOnClickListener(v->d.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));outer.addView(header);
+      LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(56),1));
+      if(showClose){TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setOnClickListener(v->d.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));}
+      outer.addView(header);
       ScrollView scroll=new ScrollView(this){
         @Override protected void onMeasure(int widthSpec,int heightSpec){
           int max=dp(windowLayout().dialogBodyHeight),size=MeasureSpec.getSize(heightSpec);
@@ -1045,14 +1048,11 @@ public class MainActivity extends Activity {
         TextView more=text("⋮",24,MUTED);more.setContentDescription(name+" 북마크 관리");more.setFocusable(true);
         line.addView(more,new LinearLayout.LayoutParams(dp(48),-1));more.setOnClickListener(v->bookmarkActions(url,refresh));
       }
-      list.addView(action("모두 지우기",false,()->{
-        new AlertDialog.Builder(this).setTitle("북마크 모두 삭제").setMessage("저장된 북마크를 모두 삭제할까요?")
-          .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->{while(bookmarks.length()>0)bookmarks.remove(0);saveBookmarkChanges();refresh.run();}).show();
-      }),new LinearLayout.LayoutParams(-1,dp(48)));
+
     }
     private void items(boolean fav){
       LinearLayout list=column();
-      if(fav){Dialog d=sheet("북마크",list);renderBookmarks(list,d);showSheet(d);return;}
+      if(fav){Dialog d=sheet("북마크",list,null,false);renderBookmarks(list,d);showSheet(d);return;}
       TextView clear=action("기록 삭제",false,()->{});
       Dialog d=sheet("방문 기록",list,clear);
       clear.setContentDescription("방문 기록 및 모든 탐색 데이터 삭제");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
