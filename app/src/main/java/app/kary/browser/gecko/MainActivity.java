@@ -140,10 +140,11 @@ public class MainActivity extends Activity {
       bars(false);
       top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));root.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
       LinearLayout field=row();field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
-      address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(2),0,dp(4),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);
+      address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);
+      address.setOnFocusChangeListener((v,focused)->presentAddress(focused));presentAddress(false);
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refresh.setContentDescription("새로고침");
-      field.addView(refresh,new LinearLayout.LayoutParams(dp(38),-1));
+      field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
       refresh.setOnClickListener(v->{if(active!=null&&!active.home)active.session.reload();});
       shield=new ShieldControl();shield.setContentDescription("즐겨찾기");
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
@@ -344,7 +345,17 @@ public class MainActivity extends Activity {
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||!isHomePage(active))go(homeUrl);}
     private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
     private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);top.setVisibility(full?View.GONE:View.VISIBLE);bottom.setVisibility(full?View.GONE:View.VISIBLE);progress.setVisibility(full?View.GONE:View.VISIBLE);bars(full);}
-    private void sync(){if(closing||active==null||address==null)return;if(!address.hasFocus())address.setText(active.home?"":active.url);progress.setProgress(active.progress);progress.setAlpha(active.home||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
+    private void presentAddress(boolean editing){
+      if(address==null)return;
+      String url=active==null||active.home?"":active.url;
+      address.setGravity(editing?Gravity.START|Gravity.CENTER_VERTICAL:Gravity.CENTER);
+      address.setHorizontallyScrolling(editing);
+      address.setEllipsize(editing?null:android.text.TextUtils.TruncateAt.START);
+      String shown=editing?url:BrowserRules.displayAddress(url);
+      if(!shown.equals(address.getText().toString()))address.setText(shown);
+      if(editing)address.selectAll();else address.scrollTo(0,0);
+    }
+    private void sync(){if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
     private void captureTabPreview(Tab t){
       if(closing||t==null||t!=active||t.home||gecko==null||gecko.getSession()!=t.session||!gecko.isAttachedToWindow())return;
       String url=t.url;int generation=++t.previewGeneration;
