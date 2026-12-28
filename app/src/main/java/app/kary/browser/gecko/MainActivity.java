@@ -183,12 +183,10 @@ public class MainActivity extends Activity {
     private TextView sheetText(String label,int size,int color){TextView t=text(label,size,color);t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);t.setPadding(dp(12),0,dp(12),0);return t;}
     private TextView action(String label,boolean primary,Runnable run){TextView t=text(label,15,primary?MINT_INK:INK);t.setBackground(rounded(primary?MINT:PANEL,14));t.setOnClickListener(v->run.run());return t;}
     private Dialog sheet(String title,LinearLayout body){return sheet(title,body,null);}
-    private Dialog sheet(String title,LinearLayout body,View footer){return sheet(title,body,footer,true);}
-    private Dialog sheet(String title,LinearLayout body,View footer,boolean showClose){
+    private Dialog sheet(String title,LinearLayout body,View footer){
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
       LinearLayout outer=column();outer.setPadding(dp(12),dp(6),dp(12),dp(12));outer.setBackground(rounded(BG,24));
       LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(48),1));
-      if(showClose){TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setOnClickListener(v->d.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));}
       outer.addView(header);
       ScrollView scroll=new ScrollView(this){
         @Override protected void onMeasure(int widthSpec,int heightSpec){
@@ -1182,9 +1180,9 @@ public class MainActivity extends Activity {
     }
     private void items(boolean fav){
       LinearLayout list=column();
-      if(fav){Dialog d=sheet("북마크",list,null,false);renderBookmarks(list,d);showSheet(d);return;}
+      if(fav){Dialog d=sheet("북마크",list);renderBookmarks(list,d);showSheet(d);return;}
       TextView clear=action("기록 삭제",false,()->{});
-      Dialog d=sheet("방문 기록",list,clear,false);
+      Dialog d=sheet("방문 기록",list,clear);
       clear.setContentDescription("방문 기록 및 모든 탐색 데이터 삭제");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
       if(history.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
       for(int i=history.length()-1;i>=0;i--){JSONObject item=history.optJSONObject(i);if(item==null)continue;TextView label=sheetText(item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
@@ -1253,7 +1251,7 @@ public class MainActivity extends Activity {
       new AlertDialog.Builder(this).setTitle("탐색 데이터 삭제 미완료")
         .setMessage("일부 데이터 삭제를 확인하지 못했습니다. 다시 시도하거나 앱을 닫아 주세요. 삭제가 완료될 때까지 이전 탭을 복원하지 않습니다.")
         .setCancelable(false).setPositiveButton("다시 시도",(d,w)->clearBrowsingData())
-        .setNegativeButton("앱 닫기",(d,w)->finish()).show();
+        .setNegativeButton("앱 종료",(d,w)->finish()).show();
     }
     // Compact menu-only icons, with the same rounded outline as the address controls.
     private boolean menuActive(int item){

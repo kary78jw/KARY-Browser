@@ -23,7 +23,6 @@ import java.util.function.Predicate;
 /** App-private original HTML snapshots and read-only legacy PDF viewer. */
 final class OfflinePages {
     private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff3a3a3a,MUTED=0xff686868;
-    private static final int MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private final Activity host;
     private final OfflineArchive archive;
     private final Predicate<String> openOriginal;
@@ -48,10 +47,6 @@ final class OfflinePages {
     private GradientDrawable rounded(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
     private LinearLayout column(){LinearLayout v=new LinearLayout(host);v.setOrientation(LinearLayout.VERTICAL);return v;}
     private LinearLayout row(){LinearLayout v=new LinearLayout(host);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
-    private TextView control(String label,String desc,Runnable run){
-        TextView t=text(label,27,INK);t.setGravity(Gravity.CENTER);t.setContentDescription(desc);
-        t.setBackground(rounded(PANEL,14));t.setOnClickListener(v->run.run());t.setFocusable(true);return t;
-    }
     private void ui(Runnable r){host.runOnUiThread(()->{if(!closed&&!host.isFinishing())r.run();});}
     private void toast(String s){if(!closed)Toast.makeText(host,s,Toast.LENGTH_LONG).show();}
     private Dialog fullDialog(LinearLayout screen){
@@ -130,8 +125,7 @@ final class OfflinePages {
         suppressReturn=false;
         LinearLayout screen=column();screen.setBackgroundColor(BG);
         LinearLayout h=header(screen);Dialog d=fullDialog(screen);listing=d;
-        h.addView(control("‹","저장한 페이지 닫기",d::dismiss),new LinearLayout.LayoutParams(dp(44),dp(44)));
-        addHeading(h,"저장한 페이지");h.addView(new View(host),new LinearLayout.LayoutParams(dp(44),dp(44)));
+        addHeading(h,"저장한 페이지");
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         ListView list=new ListView(host);list.setDivider(new android.graphics.drawable.ColorDrawable(PANEL));list.setDividerHeight(dp(1));
         list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,900);
