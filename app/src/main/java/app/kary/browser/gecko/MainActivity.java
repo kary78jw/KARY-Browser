@@ -212,20 +212,23 @@ public class MainActivity extends Activity {
       applySheetLayout(d,windowLayout());
     }}
     private TextView navButton(String kind,String desc,Runnable run){NavControl t=new NavControl(kind);t.setContentDescription(desc);t.setOnClickListener(v->run.run());bottom.addView(t,new LinearLayout.LayoutParams(0,-1,1));return t;}
+    private static final int NAV_ICON_SIZE=24;
+    private static final float NAV_ICON_STROKE=1.9f;
     private class NavControl extends TextView{
       final String kind;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);NavControl(String k){super(MainActivity.this);kind=k;setGravity(Gravity.CENTER);setFocusable(true);setTextColor(INK);setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,16)));}
-      @Override protected void onDraw(Canvas c){c.save();c.translate(getWidth()/2f-dp(12),getHeight()/2f-dp(12));c.scale(dp(24)/24f,dp(24)/24f);p.setColor(INK);p.setStrokeWidth(1.9f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setStyle(Paint.Style.STROKE);Path path=new Path();
+      @Override protected void onDraw(Canvas c){
+        // Shared palette, canvas dimensions, visual height and stroke on phone and tablet.
+        c.save();float size=dp(NAV_ICON_SIZE);c.translate((getWidth()-size)/2f,(getHeight()-size)/2f);c.scale(size/24f,size/24f);
+        p.setColor(INK);p.setStrokeWidth(NAV_ICON_STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setStyle(Paint.Style.STROKE);Path path=new Path();
         switch(kind){
-          case "back":path.moveTo(15,5);path.lineTo(8,12);path.lineTo(15,19);c.drawPath(path,p);break;
-          case "forward":path.moveTo(9,5);path.lineTo(16,12);path.lineTo(9,19);c.drawPath(path,p);break;
+          case "back":path.moveTo(16,3);path.lineTo(8,12);path.lineTo(16,21);c.drawPath(path,p);break;
+          case "forward":path.moveTo(8,3);path.lineTo(16,12);path.lineTo(8,21);c.drawPath(path,p);break;
           case "home":
-            // Small rounded, low-coverage home glyph; mint is transient, not a fixed fill.
-            p.setColor(isPressed()?MINT:0xff606060);p.setStrokeWidth(1.6f);
-            path.moveTo(4,10);path.lineTo(12,4);path.lineTo(20,10);path.lineTo(20,18);
-            path.quadTo(20,20,18,20);path.lineTo(6,20);path.quadTo(4,20,4,18);path.close();
+            path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,19);
+            path.quadTo(21,21,19,21);path.lineTo(5,21);path.quadTo(3,21,3,19);path.close();
             path.moveTo(10,14);path.lineTo(14,14);c.drawPath(path,p);break;
           case "tabs":c.drawRoundRect(3,3,21,21,4,4,p);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(11);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));c.drawText(getText().toString(),12,16,p);break;
-          default:c.drawLine(4,6,20,6,p);c.drawLine(4,12,20,12,p);c.drawLine(4,18,20,18,p);
+          default:c.drawLine(3,4,21,4,p);c.drawLine(3,12,21,12,p);c.drawLine(3,20,21,20,p);
         }c.restore();
       }
     }
