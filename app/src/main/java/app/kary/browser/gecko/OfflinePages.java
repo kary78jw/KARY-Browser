@@ -193,13 +193,6 @@ final class OfflinePages {
             r.setFocusable(true);r.setContentDescription(e.title+" 저장본");return r;
         }
     }
-    // Leaving a saved page closes the entire offline viewer, not the underlying
-    // browser tab. Dismiss the list first on the visible back control.
-    private void closeReaderWindow(Dialog d){
-        if(reading!=d)return;
-        if(listing!=null&&listing.isShowing())listing.dismiss();
-        d.dismiss();
-    }
     // Android's system Back cancels/dismisses Dialogs directly. Use the same
     // closing behavior in both HTML and legacy PDF dismissal handlers.
     private void readerDismissed(Dialog d){
@@ -210,13 +203,7 @@ final class OfflinePages {
     private void showReader(OfflineArchive.Entry e){
         if(closed||reading!=null)return;
         LinearLayout screen=column();screen.setBackgroundColor(PANEL);Dialog d=fullDialog(screen);reading=d;
-        LinearLayout h=header(screen);h.addView(control("‹","저장한 페이지 닫기",()->closeReaderWindow(d)),new LinearLayout.LayoutParams(dp(44),dp(44)));
-        addHeading(h,e.title);
-        TextView original=text("온라인",13,MINT_INK);original.setGravity(Gravity.CENTER);original.setBackground(rounded(MINT,12));
-        original.setOnClickListener(v->original(e));original.setContentDescription("온라인으로 보기 · 새 탭");
-        h.addView(original,new LinearLayout.LayoutParams(dp(53),dp(40)));
-        TextView offline=text(e.html?"오프라인 HTML 저장본"+(e.missing>0?" · 일부 리소스 제외":""):"기존 PDF 저장본 · "+e.pages+"쪽",12,MINT_INK);offline.setPadding(dp(14),0,dp(14),0);
-        offline.setBackgroundColor(0xffe5faf5);screen.addView(offline,new LinearLayout.LayoutParams(-1,dp(35)));
+        // Render only the saved page; online actions remain in the saved-list menu.
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         if(e.html){showHtml(d,body,e);return;}
         ListView list=new ListView(host);list.setPadding(dp(8),dp(8),dp(8),dp(8));list.setClipToPadding(false);
