@@ -193,10 +193,24 @@ final class OfflinePages {
             r.setFocusable(true);r.setContentDescription(e.title+" 저장본");return r;
         }
     }
+    // Leaving a saved page closes the entire offline viewer, not the underlying
+    // browser tab. Dismiss the list first on the visible back control.
+    private void closeReaderWindow(Dialog d){
+        if(reading!=d)return;
+        if(listing!=null&&listing.isShowing())listing.dismiss();
+        d.dismiss();
+    }
+    // Android's system Back cancels/dismisses Dialogs directly. Use the same
+    // closing behavior in both HTML and legacy PDF dismissal handlers.
+    private void readerDismissed(Dialog d){
+        if(reading!=d)return;
+        reading=null;reader=null;
+        if(listing!=null&&listing.isShowing())listing.dismiss();
+    }
     private void showReader(OfflineArchive.Entry e){
         if(closed||reading!=null)return;
         LinearLayout screen=column();screen.setBackgroundColor(PANEL);Dialog d=fullDialog(screen);reading=d;
-        LinearLayout h=header(screen);h.addView(control("‹","저장한 페이지 목록으로",d::dismiss),new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout h=header(screen);h.addView(control("‹","저장한 페이지 닫기",()->closeReaderWindow(d)),new LinearLayout.LayoutParams(dp(44),dp(44)));
         addHeading(h,e.title);
         TextView original=text("온라인",13,MINT_INK);original.setGravity(Gravity.CENTER);original.setBackground(rounded(MINT,12));
         original.setOnClickListener(v->original(e));original.setContentDescription("온라인으로 보기 · 새 탭");
@@ -210,7 +224,7 @@ final class OfflinePages {
         body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,960);
         TextView status=text("저장본을 여는 중…",15,MUTED);status.setGravity(Gravity.CENTER);body.addView(status,new FrameLayout.LayoutParams(-1,-1));
         ReaderSession session=new ReaderSession(e,list,status);reader=session;
-        d.setOnDismissListener(v->{session.close();if(reading==d){reading=null;reader=null;}});
+        d.setOnDismissListener(v->{session.close();readerDismissed(d);});
         showFull(d);session.open();
     }
     @SuppressWarnings("deprecation")
@@ -229,7 +243,7 @@ final class OfflinePages {
         });
         body.addView(web,new FrameLayout.LayoutParams(-1,-1));
         TextView status=text("저장본을 여는 중…",15,MUTED);status.setGravity(Gravity.CENTER);body.addView(status,new FrameLayout.LayoutParams(-1,-1));
-        d.setOnDismissListener(v->{web.stopLoading();web.clearHistory();body.removeView(web);web.destroy();if(reading==d)reading=null;});
+        d.setOnDismissListener(v->{try{web.stopLoading();web.clearHistory();body.removeView(web);web.destroy();}finally{readerDismissed(d);}});
         showFull(d);
         io.execute(()->{
             try{
