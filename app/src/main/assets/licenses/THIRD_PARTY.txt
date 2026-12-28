@@ -1,0 +1,15 @@
+KARY Browser 2 includes independent unmodified browser extension packages:
+uBlock Origin 1.78.2 — Raymond Hill & contributors — GPLv3.
+Official distribution: https://addons.mozilla.org/firefox/addon/ublock-origin/
+Corresponding source and build instructions: https://github.com/gorhill/uBlock/tree/1.78.2
+Bundled JavaScript, assets and GPL license: assets/ublock/ (LICENSE.txt).
+Video Background Play Fix 1.8.1 — JanH / Mozilla contributors — MIT.
+Source, license and icon attribution: https://github.com/mozilla/video-bg-play
+Official distribution: https://addons.mozilla.org/firefox/addon/video-background-play-fix/
+The glasses icon is by rahmatmasiv from the Noun Project, CC BY 3.0 US.
+GeckoView 162.0.20261218144139 — Mozilla — MPL-2.0.
+https://hg.mozilla.org/releases/mozilla-release/rev/b9752a64d66f3a56ba7c6ae2811da23650f41a50
+https://www.mozilla.org/MPL/2.0/
+KARY is independent of Mozilla, uBlock Origin and Brave.
+
+GeckoView transitive dependencies include AndroidX (https://android.googlesource.com/platform/frameworks/support), Kotlin and kotlinx.coroutines (https://github.com/JetBrains/kotlin and https://github.com/Kotlin/kotlinx.coroutines), Media3 (https://github.com/androidx/media), SnakeYAML (https://bitbucket.org/snakeyaml/snakeyaml), and Google Play Services FIDO (https://developers.google.com/android/guides/overview). Consult each upstream notice. Apache 2.0 and MPL 2.0 texts are included. The exact dependency coordinates are resolved from the GeckoView Maven POM.

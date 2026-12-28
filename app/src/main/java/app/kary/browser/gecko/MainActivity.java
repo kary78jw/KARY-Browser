@@ -1,0 +1,506 @@
+package app.kary.browser.gecko;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.ActivityInfo;
+import android.graphics.*;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.widget.*;
+import org.mozilla.geckoview.*;
+import org.json.*;
+import java.util.*;
+
+public class MainActivity extends Activity {
+    private static GeckoRuntime runtime;
+    private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff142326,MUTED=0xff637478,MINT=0xff65ddc5,MINT_INK=0xff17483f;
+    private static final String DEFAULT_HOME_URL="https://m.naver.com/";
+    private String homeUrl=DEFAULT_HOME_URL;
+    private static final String[] EXT_PATH={"ublock","background-play"};
+    private static final String[] EXT_ID={"uBlock0@raymondhill.net","video-bg-play@timdream.org"};
+    private final WebExtension[] extensions=new WebExtension[2];
+    private final boolean[] extBusy={true,true};
+    private boolean[] desired={true,true};
+    private final String[] extError={"",""};
+    private final ArrayList<Tab> tabs=new ArrayList<>();
+    private Tab active,mediaOwner;
+    private Dialog tabsDialog;
+    private LinearLayout tabsGrid;
+    private TextView tabsHeading;
+    private final IdentityHashMap<Tab,ImageView> tabPreviewViews=new IdentityHashMap<>();
+    private SharedPreferences prefs;
+    private SelfUpdate updater;
+    private OfflinePages offlinePages;
+    private boolean restoringTabs;
+    private String lastTabSnapshot="";
+    private LinearLayout root,top,bottom;
+    private FrameLayout content;
+    private GeckoView gecko;
+    private EditText address,homeSearch;
+    private View shield;
+    private TextView tabsButton,back,forward;
+    private ProgressBar progress;
+    private boolean foreground=false,fullscreen=false,closing=false;
+    private int previousOrientation;
+    private JSONArray history,bookmarks,shortcuts;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private class Tab {
+      GeckoSession session=new GeckoSession();
+      String url="",title="새 탭",mediaTitle="",pendingUrl=null;
+      boolean home=true,back=false,forward=false,playing=false;
+      int progress=0; MediaSession media; Bitmap thumbnail; String thumbnailUrl=""; int previewGeneration=0;
+    }
+    @Override public void onCreate(Bundle state){
+      super.onCreate(state);
+      prefs=getSharedPreferences("browser",MODE_PRIVATE);
+      desired[0]=prefs.getBoolean("adblock",true);desired[1]=prefs.getBoolean("background",true);
+      history=read("history");bookmarks=read("bookmarks");shortcuts=read("home_shortcuts");String configured=shortcutUrl(prefs.getString("home_url",DEFAULT_HOME_URL));homeUrl=configured.isEmpty()?DEFAULT_HOME_URL:configured;
+      if(runtime==null)runtime=GeckoRuntime.create(getApplicationContext(),(GeckoRuntimeSettings)new GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).build());
+      buildUI();restoreTabs();setupExtensions();updater=new SelfUpdate(this);offlinePages=new OfflinePages(this,this::go);
+      Uri data=getIntent().getData();if(data!=null&&BrowserRules.webUrl(data.toString()))go(data.toString());
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
+    private GradientDrawable rounded(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
+    private TextView text(String s,int size,int color){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);v.setGravity(Gravity.CENTER);return v;}
+    private TextView button(LinearLayout r,String s,String desc,Runnable action,int width){TextView v=text(s,24,INK);v.setContentDescription(desc);r.addView(v,width==0?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(dp(width),-1));v.setOnClickListener(w->action.run());return v;}
+    private LinearLayout column(){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);return c;}
+    private TextView sheetText(String label,int size,int color){TextView t=text(label,size,color);t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);t.setPadding(dp(12),0,dp(12),0);return t;}
+    private TextView action(String label,boolean primary,Runnable run){TextView t=text(label,15,primary?MINT_INK:INK);t.setBackground(rounded(primary?MINT:PANEL,14));t.setOnClickListener(v->run.run());return t;}
+    private Dialog sheet(String title,LinearLayout body){
+      Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+      LinearLayout outer=column();outer.setPadding(dp(16),dp(8),dp(16),dp(16));outer.setBackground(rounded(BG,24));
+      View grip=new View(this);grip.setBackground(rounded(0xffc4cece,3));LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(dp(36),dp(4));gp.gravity=Gravity.CENTER_HORIZONTAL;outer.addView(grip,gp);
+      LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(56),1));TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setOnClickListener(v->d.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));outer.addView(header);
+      ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(body);int max=getResources().getDisplayMetrics().heightPixels*55/100;scroll.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));outer.addView(scroll);outer.setMinimumHeight(dp(100));
+      scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t>max){ViewGroup.LayoutParams lp=v.getLayoutParams();lp.height=max;v.setLayoutParams(lp);}});
+      d.setContentView(outer);d.setCanceledOnTouchOutside(true);return d;
+    }
+    private void showSheet(Dialog d){d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.BOTTOM);w.setLayout(-1,-2);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);WindowManager.LayoutParams attrs=w.getAttributes();attrs.dimAmount=.30f;w.setAttributes(attrs);}}
+    private TextView navButton(String kind,String desc,Runnable run){NavControl t=new NavControl(kind);t.setContentDescription(desc);t.setOnClickListener(v->run.run());bottom.addView(t,new LinearLayout.LayoutParams(0,-1,1));return t;}
+    private class NavControl extends TextView{
+      final String kind;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);NavControl(String k){super(MainActivity.this);kind=k;setGravity(Gravity.CENTER);setFocusable(true);setTextColor(INK);setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,16)));}
+      @Override protected void onDraw(Canvas c){c.save();c.translate(getWidth()/2f-dp(12),getHeight()/2f-dp(12));c.scale(dp(24)/24f,dp(24)/24f);p.setColor(INK);p.setStrokeWidth(1.9f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setStyle(Paint.Style.STROKE);Path path=new Path();
+        switch(kind){
+          case "back":path.moveTo(15,5);path.lineTo(8,12);path.lineTo(15,19);c.drawPath(path,p);break;
+          case "forward":path.moveTo(9,5);path.lineTo(16,12);path.lineTo(9,19);c.drawPath(path,p);break;
+          case "home":path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,21);path.lineTo(15,21);path.lineTo(15,15);path.lineTo(9,15);path.lineTo(9,21);path.lineTo(3,21);path.close();c.drawPath(path,p);break;
+          case "tabs":c.drawRoundRect(3,3,21,21,4,4,p);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(11);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));c.drawText(getText().toString(),12,16,p);break;
+          default:c.drawLine(4,6,20,6,p);c.drawLine(4,12,20,12,p);c.drawLine(4,18,20,18,p);
+        }c.restore();
+      }
+    }
+    private static final int ADDRESS_ICON_COLOR=0xff65777b;
+    private static final int ADDRESS_ICON_SIZE=24;
+    private static final float ADDRESS_ICON_STROKE=2.5f;
+    private class RefreshControl extends TextView {
+      private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+      private final Path arrow=new Path();
+      RefreshControl(){super(MainActivity.this);setGravity(Gravity.CENTER);setTextColor(ADDRESS_ICON_COLOR);setFocusable(true);
+        setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,14)));
+        arrow.moveTo(19.5f,3.5f);arrow.lineTo(19.5f,8f);arrow.lineTo(15f,8f);
+      }
+      @Override protected void onDraw(Canvas canvas){
+        canvas.save();canvas.translate(getWidth()/2f-dp(ADDRESS_ICON_SIZE)/2f,getHeight()/2f-dp(ADDRESS_ICON_SIZE)/2f);canvas.scale(dp(ADDRESS_ICON_SIZE)/24f,dp(ADDRESS_ICON_SIZE)/24f);
+        paint.setColor(getCurrentTextColor());paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(ADDRESS_ICON_STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawArc(3.5f,3.5f,20.5f,20.5f,40f,285f,false,paint);canvas.drawPath(arrow,paint);canvas.restore();
+      }
+    }
+    // Original Shield K geometry, without the launcher icon's dark background.
+    private class ShieldControl extends View {
+      private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+      private final Path main=new Path(),edge=new Path(),tip=new Path(),base=new Path();
+      ShieldControl(){super(MainActivity.this);
+        main.moveTo(97,131);main.lineTo(276,74);main.quadTo(280,73,284,75);main.lineTo(456,138);main.lineTo(312,283);main.lineTo(420,391);main.lineTo(361,436);main.lineTo(236,299);main.lineTo(236,423);main.lineTo(173,383);main.lineTo(173,184);main.lineTo(236,164);main.lineTo(236,272);main.lineTo(358,156);main.lineTo(276,127);main.lineTo(146,173);main.lineTo(146,394);main.quadTo(97,343,97,277);main.close();
+        edge.moveTo(456,138);edge.lineTo(456,274);edge.quadTo(456,337,420,391);edge.lineTo(361,436);edge.lineTo(343,405);edge.lineTo(384,369);edge.quadTo(408,329,408,274);edge.lineTo(408,186);edge.close();
+        tip.moveTo(146,355);tip.lineTo(173,382);tip.lineTo(173,420);tip.lineTo(146,394);tip.close();
+        base.moveTo(173,382);base.lineTo(276,448);base.lineTo(343,405);base.lineTo(361,436);base.lineTo(276,489);base.lineTo(173,420);base.close();
+        setFocusable(true);
+        setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,8)));
+      }
+      @Override protected void onDraw(Canvas c){
+        float size=dp(29),scale=size/416f;c.save();c.translate((getWidth()-359*scale)/2f-97*scale,(getHeight()-416*scale)/2f-73*scale);c.scale(scale,scale);
+        boolean enabled=active!=null&&!active.home&&bookmarked(active.url);paint.setStyle(Paint.Style.FILL);paint.setColor(enabled?MINT:0xff9cabad);
+        c.drawPath(edge,paint);c.drawPath(tip,paint);c.drawPath(base,paint);paint.setColor(enabled?MINT_INK:ADDRESS_ICON_COLOR);c.drawPath(main,paint);c.restore();
+      }
+    }
+    private void buildUI(){
+      getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+      root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
+      if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+      setContentView(root);
+      root.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);}else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
+      bars(false);
+      top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));root.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
+      LinearLayout field=row();field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
+      address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(2),0,dp(4),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);
+      field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
+      TextView refresh=new RefreshControl();refresh.setContentDescription("새로고침");
+      field.addView(refresh,new LinearLayout.LayoutParams(dp(38),-1));
+      refresh.setOnClickListener(v->{if(active!=null&&!active.home)active.session.reload();});
+      shield=new ShieldControl();shield.setContentDescription("즐겨찾기");
+      field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
+      shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
+      progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
+      content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+      gecko=new GeckoView(this);
+      bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
+      back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward)active.session.goForward();});
+      navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});navButton("menu","메뉴",()->menu());
+    }
+    private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);root.requestApplyInsets();}
+    private void hideKey(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();}
+    private void setupExtensions(){
+      WebExtensionController ctl=runtime.getWebExtensionController();
+      for(int i=0;i<2;i++){final int n=i;ctl.ensureBuiltIn("resource://android/assets/"+EXT_PATH[n]+"/",EXT_ID[n]).accept(e->runOnUiThread(()->{if(closing)return;extensions[n]=e;bindExtension(e);applyExtension(n);}),err->runOnUiThread(()->{extBusy[n]=false;extError[n]="확장 설치 실패";sync();resumePending();}));}
+    }
+    private void bindExtension(WebExtension e){
+      e.setTabDelegate(new WebExtension.TabDelegate(){
+        @Override public GeckoResult<GeckoSession> onNewTab(WebExtension ext,WebExtension.CreateTabDetails details){if(tabs.size()>=12)return null;Tab t=createTab(false,false);t.home=false;if(details.url!=null)t.url=details.url;if(!Boolean.FALSE.equals(details.active))handler.post(()->select(t));return GeckoResult.fromValue(t.session);}
+      });
+      for(Tab t:tabs)bindTabExtension(t,e);
+    }
+    private void bindTabExtension(Tab t,WebExtension e){t.session.getWebExtensionController().setTabDelegate(e,new WebExtension.SessionTabDelegate(){
+      @Override public GeckoResult<AllowOrDeny> onCloseTab(WebExtension x,GeckoSession s){handler.post(()->closeTab(t));return GeckoResult.fromValue(AllowOrDeny.ALLOW);}
+      @Override public GeckoResult<AllowOrDeny> onUpdateTab(WebExtension x,GeckoSession s,WebExtension.UpdateTabDetails d){if(Boolean.TRUE.equals(d.active))handler.post(()->select(t));return GeckoResult.fromValue(AllowOrDeny.ALLOW);}
+    });}
+    private void applyExtension(int i){
+      WebExtension e=extensions[i];if(e==null){extBusy[i]=false;sync();return;}extBusy[i]=true;extError[i]="";sync();
+      boolean target=desired[i];
+      if(e.metaData!=null&&e.metaData.enabled==target){extBusy[i]=false;sync();resumePending();return;}
+      WebExtensionController ctl=runtime.getWebExtensionController();
+      (target?ctl.enable(e,WebExtensionController.EnableSource.USER):ctl.disable(e,WebExtensionController.EnableSource.USER)).accept(x->runOnUiThread(()->{if(closing)return;extensions[i]=x;bindExtension(x);extBusy[i]=false;if(desired[i]!=target){applyExtension(i);return;}sync();resumePending();if(active!=null&&!active.home&&active.session.isOpen())active.session.reload();}),err->runOnUiThread(()->{extBusy[i]=false;extError[i]="설정 적용 실패";sync();resumePending();}));
+    }
+    private void resumePending(){if(extBusy[0]||extBusy[1]||closing)return;for(Tab t:new ArrayList<>(tabs)){if(t.pendingUrl==null)continue;String u=t.pendingUrl;t.pendingUrl=null;if(t==active)go(u);else if(t.session.isOpen()){t.home=false;t.url=u;t.title=u;t.progress=1;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;t.session.loadUri(u);}}}
+    private Tab createTab(boolean open,boolean select){
+      Tab t=new Tab();tabs.add(t);
+      t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
+        @Override public void onLocationChange(GeckoSession s,String url,List<GeckoSession.PermissionDelegate.ContentPermission> p,Boolean gesture){if(url!=null){if(!url.equals(t.url)){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.url=url;if(!t.home){t.title=url;sync();persistTabs();}}}
+        @Override public void onCanGoBack(GeckoSession s,boolean value){t.back=value;sync();}
+        @Override public void onCanGoForward(GeckoSession s,boolean value){t.forward=value;sync();}
+        @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){String u=r.uri;if(BrowserRules.webUrl(u)||u.startsWith("about:")||u.startsWith("moz-extension:")||u.startsWith("data:")||u.startsWith("blob:"))return null;return GeckoResult.fromValue(AllowOrDeny.DENY);}
+        @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){if(tabs.size()>=12||!BrowserRules.webUrl(url))return null;Tab child=createTab(false,false);child.home=false;child.url=url;handler.post(()->select(child));return GeckoResult.fromValue(child.session);}
+      });
+      t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
+        @Override public void onTitleChange(GeckoSession s,String value){if(value!=null&&!value.isEmpty()){t.title=value;persistTabs();}}
+        @Override public void onFullScreen(GeckoSession s,boolean full){if(t==active)setFull(full);}
+        @Override public void onCrash(GeckoSession s){if(closing)return;toast("페이지 엔진이 종료되었습니다. 새 탭에서 다시 열어 주세요.");handler.post(()->closeTab(t));}
+      });
+      t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
+        @Override public void onPageStart(GeckoSession s,String u){t.progress=1;if(u!=null)t.url=u;sync();}
+        @Override public void onProgressChange(GeckoSession s,int p){t.progress=p;sync();}
+        @Override public void onPageStop(GeckoSession s,boolean success){t.progress=100;if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
+      });
+      t.session.setMediaSessionDelegate(new MediaSession.Delegate(){
+        @Override public void onActivated(GeckoSession s,MediaSession m){t.media=m;}
+        @Override public void onMetadata(GeckoSession s,MediaSession m,MediaSession.Metadata meta){t.mediaTitle=meta.title;if(t==mediaOwner&&desired[1])PlaybackService.update(MainActivity.this,m,mediaLabel(t),t.playing,foreground);}
+        @Override public void onPlay(GeckoSession s,MediaSession m){t.media=m;t.playing=true;if(mediaOwner!=null&&mediaOwner!=t&&mediaOwner.media!=null)mediaOwner.media.pause();mediaOwner=t;if(desired[1])PlaybackService.update(MainActivity.this,m,mediaLabel(t),true,foreground);}
+        @Override public void onPause(GeckoSession s,MediaSession m){t.playing=false;if(t==mediaOwner&&desired[1])PlaybackService.update(MainActivity.this,m,mediaLabel(t),false,foreground);}
+        @Override public void onStop(GeckoSession s,MediaSession m){clearMedia(t);}
+        @Override public void onDeactivated(GeckoSession s,MediaSession m){clearMedia(t);}
+      });
+      for(WebExtension e:extensions)if(e!=null)bindTabExtension(t,e);
+      if(open)t.session.open(runtime);
+      if(select&&open){t.home=false;t.url=homeUrl;t.title=shortcutName(homeUrl);t.progress=1;select(t);if(extBusy[0]||extBusy[1])t.pendingUrl=homeUrl;else go(homeUrl);}
+      else if(select)select(t);else sync();persistTabs();return t;
+    }
+    private String mediaLabel(Tab t){return t.mediaTitle==null||t.mediaTitle.isEmpty()?t.title:t.mediaTitle;}
+    private void clearMedia(Tab t){t.playing=false;t.media=null;if(mediaOwner==t){mediaOwner=null;PlaybackService.clear(this);}}
+    private void select(Tab t){if(closing||!tabs.contains(t))return;hideKey();if(active!=null&&active!=t){captureTabPreview(active);runtime.getWebExtensionController().setTabActive(active.session,false);if(!(desired[1]&&active.playing))active.session.setActive(false);}if(gecko.getSession()!=null)gecko.releaseSession();content.removeAllViews();active=t;runtime.getWebExtensionController().setTabActive(t.session,true);if(t.home){content.addView(homeView());}else {homeSearch=null;gecko.setSession(t.session);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));t.session.setActive(true);}sync();persistTabs();}
+    private View homeView(){
+      ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
+      LinearLayout page=column();page.setPadding(dp(12),dp(76),dp(12),dp(16));scroll.addView(page,new ScrollView.LayoutParams(-1,-2));
+      LinearLayout homeField=row();homeField.setBackground(rounded(PANEL,24));
+      LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(54));searchParams.setMargins(dp(12),0,dp(12),dp(24));page.addView(homeField,searchParams);
+      homeSearch=new EditText(this);homeSearch.setSingleLine(true);homeSearch.setTextSize(16);homeSearch.setTextColor(INK);homeSearch.setHintTextColor(MUTED);homeSearch.setHint("검색 또는 주소 입력");homeSearch.setBackgroundColor(Color.TRANSPARENT);homeSearch.setPadding(dp(18),0,0,0);homeSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);homeSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+      homeField.addView(homeSearch,new LinearLayout.LayoutParams(0,-1,1));
+      final EditText input=homeSearch;Runnable submit=()->{String u=BrowserRules.destination(input.getText().toString());if(!u.isEmpty())go(u);};
+      homeSearch.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_SEARCH||a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){submit.run();return true;}return false;});
+      button(homeField,"⌕","검색",submit,54);
+      LinearLayout quick=row();quick.setGravity(Gravity.CENTER);LinearLayout.LayoutParams quickParams=new LinearLayout.LayoutParams(-1,dp(100));quickParams.setMargins(dp(12),0,dp(12),dp(12));page.addView(quick,quickParams);
+      String[] quickNames={"유튜브","네이버","뽐뿌"},quickMarks={"▶","N","뽐"},quickUrls={"https://m.youtube.com/","https://m.naver.com/","https://m.ppomppu.co.kr/"};
+      int[] quickColors={0xffc62828,0xff008e47,0xff285b98};
+      for(int i=0;i<quickNames.length;i++){
+        String name=quickNames[i],url=quickUrls[i];LinearLayout tile=column();tile.setGravity(Gravity.CENTER_HORIZONTAL);tile.setPadding(dp(4),dp(6),dp(4),dp(4));quick.addView(tile,new LinearLayout.LayoutParams(0,-1,1));
+        TextView mark=text(quickMarks[i],24,Color.WHITE);mark.setTypeface(null,Typeface.BOLD);mark.setBackground(rounded(quickColors[i],17));tile.addView(mark,new LinearLayout.LayoutParams(dp(54),dp(54)));
+        TextView label=text(name,12,INK);tile.addView(label,new LinearLayout.LayoutParams(-1,dp(29)));tile.setContentDescription(name+" 바로가기");tile.setFocusable(true);tile.setOnClickListener(v->go(url));
+      }
+      final int columns=4;int count=Math.min(shortcuts.length(),80);
+      for(int start=0;start<count;start+=columns){
+        LinearLayout rr=row();rr.setGravity(Gravity.TOP);page.addView(rr,new LinearLayout.LayoutParams(-1,dp(106)));
+        for(int j=0;j<columns;j++){
+          int index=start+j;
+          if(index>=count){rr.addView(new View(this),new LinearLayout.LayoutParams(0,-1,1));continue;}
+          JSONObject entry=shortcuts.optJSONObject(index);
+          String name=entry==null?"웹사이트":entry.optString("name","웹사이트");
+          String url=entry==null?"":entry.optString("url","");
+          LinearLayout tile=column();tile.setGravity(Gravity.CENTER_HORIZONTAL);tile.setPadding(dp(3),dp(7),dp(3),dp(4));
+          rr.addView(tile,new LinearLayout.LayoutParams(0,-1,1));
+          TextView graphic=text(shortcutLetter(name),24,INK);graphic.setTypeface(null,Typeface.BOLD);
+          graphic.setBackground(rounded(PANEL,18));
+          tile.addView(graphic,new LinearLayout.LayoutParams(dp(54),dp(54)));
+          TextView label=text(name,12,INK);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+          LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(29));lp.topMargin=dp(5);tile.addView(label,lp);
+          tile.setContentDescription(name);tile.setFocusable(true);
+          tile.setOnClickListener(v->{if(BrowserRules.webUrl(url))go(url);else showShortcutEditor(index,name,url);});tile.setOnLongClickListener(v->{showShortcutEditor(index,name,url);return true;});
+        }
+      }return scroll;
+    }
+    private String shortcutLetter(String name){String n=name.trim();if(n.isEmpty())return "↗";int end=n.offsetByCodePoints(0,1);return n.substring(0,end).toUpperCase(Locale.ROOT);}
+    private void refreshShortcuts(){prefs.edit().putString("home_shortcuts",shortcuts.toString()).apply();if(active!=null&&active.home){content.removeAllViews();content.addView(homeView());}}
+    private String shortcutUrl(String raw){
+      String u=raw.trim();if(u.isEmpty()||u.matches(".*\\s.*"))return "";
+      if(!u.matches("(?i)^https?://.*")){
+        if(u.matches("(?i)^[a-z][a-z0-9+.-]*://.*")||u.startsWith("//"))return "";
+        u="https://"+u;
+      }
+      return BrowserRules.webUrl(u)&&android.net.Uri.parse(u).getHost()!=null?u:"";
+    }
+    private String shortcutName(String url){String host=android.net.Uri.parse(url).getHost();if(host==null||host.isEmpty())return "웹사이트";return host.startsWith("www.")?host.substring(4):host;}
+    private EditText shortcutField(String hint,String initial,boolean url){
+      EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setHint(hint);e.setInputType(url?android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI:android.text.InputType.TYPE_CLASS_TEXT);e.setText(initial);e.setPadding(dp(14),0,dp(14),0);e.setBackground(rounded(PANEL,13));return e;
+    }
+    private void showShortcutEditor(int index,String initialName,String initialUrl){
+      if(index<0&&shortcuts.length()>=80){toast("바로가기는 최대 80개까지 등록할 수 있습니다.");return;}
+      LinearLayout list=column();Dialog d=sheet(index<0?"바로가기 추가":"바로가기 수정",list);
+      EditText name=shortcutField("이름 (선택)",initialName,false),url=shortcutField("웹사이트 주소",initialUrl,true);
+      list.addView(name,new LinearLayout.LayoutParams(-1,dp(52)));
+      LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-1,dp(52));up.topMargin=dp(10);list.addView(url,up);
+      LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,dp(50));ap.topMargin=dp(16);
+      list.addView(action("저장",true,()->{
+        String u=shortcutUrl(url.getText().toString());if(u.isEmpty()){url.setError("올바른 웹사이트 주소를 입력해 주세요.");url.requestFocus();return;}
+        String n=name.getText().toString().trim();if(n.isEmpty())n=shortcutName(u);if(n.length()>60)n=n.substring(0,60);
+        for(int i=0;i<shortcuts.length();i++){JSONObject other=shortcuts.optJSONObject(i);if(i!=index&&other!=null&&u.equals(other.optString("url"))){url.setError("이미 등록된 주소입니다.");return;}}
+        try{JSONObject item=new JSONObject();item.put("name",n);item.put("url",u);if(index>=0)shortcuts.put(index,item);else shortcuts.put(item);refreshShortcuts();d.dismiss();}catch(JSONException ex){toast("바로가기를 저장하지 못했습니다.");}
+      }),ap);
+      if(index>=0){LinearLayout.LayoutParams del=new LinearLayout.LayoutParams(-1,dp(48));del.topMargin=dp(8);list.addView(action("삭제",false,()->{shortcuts.remove(index);refreshShortcuts();d.dismiss();}),del);}
+      showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+    }
+    private void go(String url){if(!BrowserRules.webUrl(url)||active==null)return;if(extBusy[0]||extBusy[1]){active.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}hideKey();Tab t=active;t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;select(t);t.session.loadUri(url);sync();persistTabs();}
+    private boolean isHomePage(Tab t){
+      if(t==null||t.home)return true;
+      try{Uri u=Uri.parse(t.url),h=Uri.parse(homeUrl);String actual=u.getHost(),expected=h.getHost();
+        if(actual==null||expected==null)return false;
+        boolean sameHost=actual.equalsIgnoreCase(expected)||(DEFAULT_HOME_URL.equals(homeUrl)&&("m.naver.com".equalsIgnoreCase(actual)||"www.naver.com".equalsIgnoreCase(actual)||"naver.com".equalsIgnoreCase(actual)));
+        String a=u.getPath(),b=h.getPath();a=a==null||a.isEmpty()?"/":a;b=b==null||b.isEmpty()?"/":b;
+        return sameHost&&u.getPort()==h.getPort()&&a.equals(b)&&Objects.equals(u.getQuery(),h.getQuery())&&Objects.equals(u.getFragment(),h.getFragment());
+      }catch(Exception e){return false;}
+    }
+    private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||!isHomePage(active))go(homeUrl);}
+    private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
+    private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);top.setVisibility(full?View.GONE:View.VISIBLE);bottom.setVisibility(full?View.GONE:View.VISIBLE);progress.setVisibility(full?View.GONE:View.VISIBLE);bars(full);}
+    private void sync(){if(closing||active==null||address==null)return;if(!address.hasFocus())address.setText(active.home?"":active.url);progress.setProgress(active.progress);progress.setAlpha(active.home||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
+    private void captureTabPreview(Tab t){
+      if(closing||t==null||t!=active||t.home||gecko==null||gecko.getSession()!=t.session||!gecko.isAttachedToWindow())return;
+      String url=t.url;int generation=++t.previewGeneration;
+      try{gecko.capturePixels().accept(result->runOnUiThread(()->{
+        if(closing||!tabs.contains(t)||t.home||generation!=t.previewGeneration||!url.equals(t.url)||!(result instanceof Bitmap))return;
+        Bitmap image=(Bitmap)result;if(image.getWidth()<=0||image.getHeight()<=0)return;
+        float scale=Math.min(1f,Math.min(360f/image.getWidth(),480f/image.getHeight()));
+        t.thumbnail=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(image.getWidth()*scale)),Math.max(1,Math.round(image.getHeight()*scale)),true);t.thumbnailUrl=url;
+        ImageView card=tabPreviewViews.get(t);if(card!=null&&tabsDialog!=null&&tabsDialog.isShowing()){card.setPadding(0,0,0,0);card.setImageBitmap(t.thumbnail);card.setScaleType(ImageView.ScaleType.CENTER_CROP);card.setBackgroundColor(Color.WHITE);}
+      }),err->{});}catch(RuntimeException ignored){}
+    }
+    private void showTabs(){
+      if(tabsDialog!=null&&tabsDialog.isShowing())return;
+      hideKey();captureTabPreview(active);
+      Dialog d=new Dialog(this);tabsDialog=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+      LinearLayout screen=column();screen.setBackgroundColor(0xfff4f7f7);
+      LinearLayout header=row();header.setPadding(dp(14),0,dp(14),0);header.setBackgroundColor(BG);screen.addView(header,new LinearLayout.LayoutParams(-1,dp(64)));
+      TextView exit=action("‹",false,()->d.dismiss());exit.setTextSize(27);exit.setContentDescription("탭 화면 닫기");header.addView(exit,new LinearLayout.LayoutParams(dp(44),dp(44)));
+      FrameLayout countSlot=new FrameLayout(this);header.addView(countSlot,new LinearLayout.LayoutParams(0,-1,1));
+      tabsHeading=text(String.valueOf(tabs.size()),16,INK);tabsHeading.setTypeface(null,Typeface.BOLD);
+      GradientDrawable countBox=rounded(Color.TRANSPARENT,8);countBox.setStroke(dp(2),ADDRESS_ICON_COLOR);tabsHeading.setBackground(countBox);
+      tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");countSlot.addView(tabsHeading,new FrameLayout.LayoutParams(dp(36),dp(34),Gravity.CENTER));
+      TextView savedPages=action("›",false,()->{d.dismiss();offlinePages.showList(this::showTabs);});savedPages.setTextSize(27);savedPages.setContentDescription("저장한 페이지");header.addView(savedPages,new LinearLayout.LayoutParams(dp(44),dp(44)));
+      ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+      tabsGrid=column();tabsGrid.setPadding(dp(10),dp(12),dp(10),dp(12));scroll.addView(tabsGrid,new ScrollView.LayoutParams(-1,-2));
+      LinearLayout footer=row();footer.setBackgroundColor(BG);footer.setPadding(dp(14),dp(8),dp(14),dp(8));screen.addView(footer,new LinearLayout.LayoutParams(-1,dp(64)));
+      footer.setGravity(Gravity.CENTER);
+      TextView plus=action("＋",true,()->{if(tabs.size()<12){d.dismiss();createTab(true,true);}else toast("최대 12개 탭");});
+      plus.setTextSize(25);plus.setContentDescription("새 탭");footer.addView(plus,new LinearLayout.LayoutParams(dp(52),dp(48)));
+      d.setOnDismissListener(x->{tabPreviewViews.clear();tabsDialog=null;tabsGrid=null;tabsHeading=null;});
+      d.setContentView(screen);renderTabGrid();d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.setStatusBarColor(BG);w.setNavigationBarColor(BG);w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
+    }
+    private void renderTabGrid(){
+      if(tabsGrid==null||tabsDialog==null)return;
+      tabPreviewViews.clear();tabsGrid.removeAllViews();tabsHeading.setText(String.valueOf(tabs.size()));tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");
+      final int columns=getResources().getConfiguration().orientation==2?3:2;
+      for(int start=0;start<tabs.size();start+=columns){
+        LinearLayout rr=row();rr.setGravity(Gravity.TOP);tabsGrid.addView(rr,new LinearLayout.LayoutParams(-1,-2));
+        for(int j=0;j<columns;j++){int index=start+j;if(index>=tabs.size()){rr.addView(new View(this),new LinearLayout.LayoutParams(0,dp(225),1));continue;}
+          Tab t=tabs.get(index);LinearLayout card=column();GradientDrawable bg=rounded(BG,18);bg.setStroke(dp(t==active?2:1),t==active?MINT:0xffd7e0e1);card.setBackground(bg);card.setPadding(dp(7),dp(7),dp(7),dp(7));card.setClipToOutline(true);
+          LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(225),1);cp.setMargins(dp(5),dp(5),dp(5),dp(7));rr.addView(card,cp);
+          LinearLayout titleBar=row();card.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(39)));
+          TextView title=sheetText(t.home?"새 탭":t.title,13,t==active?MINT:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
+          TextView close=text("×",24,MUTED);close.setContentDescription("탭 닫기 "+t.title);titleBar.addView(close,new LinearLayout.LayoutParams(dp(36),-1));close.setOnClickListener(v->{closeTab(t);renderTabGrid();});
+          ImageView preview=new ImageView(this);preview.setBackground(rounded(PANEL,10));preview.setClipToOutline(true);preview.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+          if(t.home){preview.setImageResource(R.drawable.ic_launcher);preview.setPadding(dp(35),dp(28),dp(35),dp(28));}
+          else if(t.thumbnail!=null&&t.url.equals(t.thumbnailUrl)){preview.setImageBitmap(t.thumbnail);preview.setScaleType(ImageView.ScaleType.CENTER_CROP);}
+          else{preview.setImageResource(android.R.drawable.ic_menu_view);preview.setPadding(dp(48),dp(39),dp(48),dp(39));}
+          card.addView(preview,new LinearLayout.LayoutParams(-1,0,1));if(!t.home)tabPreviewViews.put(t,preview);
+          String host=t.home?"":android.net.Uri.parse(t.url).getHost();TextView domain=sheetText(t==active?"현재 탭"+(host==null||host.isEmpty()?"":" · "+host):host==null?"":host,11,MUTED);domain.setSingleLine(true);domain.setEllipsize(android.text.TextUtils.TruncateAt.END);domain.setPadding(dp(4),0,0,0);card.addView(domain,new LinearLayout.LayoutParams(-1,dp(27)));
+          card.setContentDescription(t.home?"새 탭":t.title);card.setOnClickListener(v->{if(tabsDialog!=null)tabsDialog.dismiss();boolean reload=t!=active&&!t.home&&t.pendingUrl==null&&t.progress>=100&&BrowserRules.webUrl(t.url);select(t);if(reload&&t.session.isOpen())t.session.reload();});
+        }
+      }
+    }
+    private void closeTab(Tab t){if(!tabs.contains(t))return;if(t==active&&gecko.getSession()!=null)gecko.releaseSession();if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.previewGeneration++;if(t.session.isOpen())t.session.close();if(tabs.isEmpty())createTab(true,true);else if(active==t)select(tabs.get(tabs.size()-1));else sync();persistTabs();}
+    private void restoreTabs(){
+      restoringTabs=true;JSONArray saved=read("open_tabs");int selected=prefs.getInt("open_tab_index",0);Tab target=null;
+      for(int i=0;i<saved.length()&&tabs.size()<12;i++){
+        JSONObject item=saved.optJSONObject(i);if(item==null)continue;
+        String url=item.optString("url","");if(!BrowserRules.webUrl(url))continue;
+        Tab t=createTab(true,false);t.home=false;t.url=url;t.title=item.optString("title",url);t.pendingUrl=url;t.progress=1;if(i==selected)target=t;
+      }
+      if(tabs.isEmpty())createTab(true,true);else select(target==null?tabs.get(0):target);
+      restoringTabs=false;persistTabs();
+    }
+    private void persistTabs(){
+      if(restoringTabs||closing||prefs==null||active==null)return;
+      try{
+        JSONArray saved=new JSONArray();int selected=0;
+        for(Tab t:tabs){
+          String url=t.pendingUrl!=null?t.pendingUrl:t.url;
+          if(!BrowserRules.webUrl(url))continue;
+          if(t==active)selected=saved.length();
+          JSONObject item=new JSONObject();item.put("url",url);item.put("title",t.title);saved.put(item);
+        }
+        String snapshot=saved.toString();String key=selected+":"+snapshot;
+        if(key.equals(lastTabSnapshot))return;lastTabSnapshot=key;
+        prefs.edit().putString("open_tabs",snapshot).putInt("open_tab_index",selected).apply();
+      }catch(JSONException ignored){}
+    }
+    private JSONArray read(String key){try{return new JSONArray(prefs.getString(key,"[]"));}catch(Exception e){return new JSONArray();}}
+    private void record(JSONArray a,String key,Tab t){if(!BrowserRules.webUrl(t.url))return;try{for(int i=a.length()-1;i>=0;i--)if(t.url.equals(a.getJSONObject(i).optString("url")))a.remove(i);JSONObject j=new JSONObject();j.put("url",t.url);j.put("title",t.title);a.put(j);while(a.length()>200)a.remove(0);prefs.edit().putString(key,a.toString()).apply();}catch(Exception ignored){}}
+    private boolean bookmarked(String url){
+      if(bookmarks==null||!BrowserRules.webUrl(url))return false;
+      for(int i=0;i<bookmarks.length();i++){JSONObject item=bookmarks.optJSONObject(i);if(item!=null&&url.equals(item.optString("url")))return true;}
+      return false;
+    }
+    private void updateBookmarkButton(){
+      if(shield==null)return;
+      boolean canSave=active!=null&&!active.home&&BrowserRules.webUrl(active.url);
+      boolean saved=canSave&&bookmarked(active.url);
+      shield.setContentDescription(saved?"즐겨찾기 해제":canSave?"즐겨찾기 추가":"즐겨찾기 목록");shield.invalidate();
+    }
+    private void toggleBookmark(){
+      if(active==null||active.home||!BrowserRules.webUrl(active.url)){hideKey();items(true);return;}
+      if(bookmarked(active.url)){
+        for(int i=bookmarks.length()-1;i>=0;i--){JSONObject item=bookmarks.optJSONObject(i);if(item!=null&&active.url.equals(item.optString("url")))bookmarks.remove(i);}
+        prefs.edit().putString("bookmarks",bookmarks.toString()).apply();toast("즐겨찾기 해제");
+      }else{record(bookmarks,"bookmarks",active);toast("즐겨찾기 저장");}
+      updateBookmarkButton();
+    }
+    private void items(boolean fav){
+      JSONArray a=fav?bookmarks:history;LinearLayout list=column();Dialog d=sheet(fav?"즐겨찾기":"방문 기록",list);
+      if(a.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
+      for(int i=a.length()-1;i>=0;i--){JSONObject item=a.optJSONObject(i);if(item==null)continue;TextView label=sheetText(item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
+      if(a.length()>0)list.addView(action("모두 지우기",false,()->{while(a.length()>0)a.remove(0);prefs.edit().putString(fav?"bookmarks":"history","[]").apply();updateBookmarkButton();d.dismiss();}),new LinearLayout.LayoutParams(-1,dp(48)));
+      showSheet(d);
+    }
+    // Compact menu-only icons, with the same rounded outline as the address controls.
+    private boolean menuActive(int item){
+      if(item==1)return active!=null&&!active.home&&bookmarked(active.url);
+      if(item==5)return getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+      if(item==7)return extensionEnabled(0);
+      return false;
+    }
+    private class MenuIcon extends View {
+      private final int item;private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+      MenuIcon(int n){super(MainActivity.this);item=n;setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+      @Override protected void onDraw(Canvas c){
+        float size=dp(24);c.save();c.translate((getWidth()-size)/2f,(getHeight()-size)/2f);c.scale(size/24f,size/24f);
+        paint.setColor(menuActive(item)?MINT:ADDRESS_ICON_COLOR);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+        Path p=new Path();
+        switch(item){
+          case 0: // new tab
+            c.drawRoundRect(4,4,20,20,3,3,paint);c.drawLine(8,12,16,12,paint);c.drawLine(12,8,12,16,paint);break;
+          case 1: case 2: // bookmark add / list
+            for(int i=0;i<10;i++){double angle=-Math.PI/2+i*Math.PI/5;float radius=i%2==0?9:4.5f;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)p.moveTo(x,y);else p.lineTo(x,y);}p.close();c.drawPath(p,paint);
+            if(item==1){paint.setColor(menuActive(item)?MINT:ADDRESS_ICON_COLOR);paint.setStyle(Paint.Style.FILL);c.drawCircle(19,5,4,paint);paint.setColor(Color.WHITE);paint.setStrokeWidth(1.4f);paint.setStyle(Paint.Style.STROKE);c.drawLine(17,5,21,5,paint);c.drawLine(19,3,19,7,paint);}break;
+          case 3: // history
+            c.drawArc(4,4,20,20,210,310,false,paint);p.moveTo(4,4);p.lineTo(4,9);p.lineTo(9,9);c.drawPath(p,paint);c.drawLine(12,8,12,12,paint);c.drawLine(12,12,15,14,paint);break;
+          case 4: // settings
+            for(int i=0;i<48;i++){double angle=-Math.PI/2+i*Math.PI/24;float radius=i%6==2||i%6==3||i%6==4?9.5f:7.4f;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)p.moveTo(x,y);else p.lineTo(x,y);}p.close();c.drawPath(p,paint);c.drawCircle(12,12,3,paint);break;
+          case 5: // landscape
+            c.drawRoundRect(3,6,21,18,2,2,paint);c.drawLine(18,10,18,14,paint);break;
+          case 6: // app information
+            c.drawCircle(12,12,9,paint);c.drawLine(12,11,12,16,paint);paint.setStyle(Paint.Style.FILL);c.drawCircle(12,8,1,paint);break;
+          case 7: // ad-blocking
+            p.moveTo(12,3);p.lineTo(20,6);p.lineTo(20,12);p.quadTo(20,17,12,21);p.quadTo(4,17,4,12);p.lineTo(4,6);p.close();c.drawPath(p,paint);p.reset();p.moveTo(8.5f,12);p.lineTo(11,14.5f);p.lineTo(15.5f,9.5f);c.drawPath(p,paint);break;
+          case 8: // offline page snapshot
+            p.moveTo(5,3);p.lineTo(14,3);p.lineTo(19,8);p.lineTo(19,20);p.lineTo(5,20);p.close();c.drawPath(p,paint);
+            c.drawLine(14,3,14,8,paint);c.drawLine(14,8,19,8,paint);c.drawLine(12,9,12,16,paint);c.drawLine(9,13,12,16,paint);c.drawLine(12,16,15,13,paint);break;
+          case 9: // saved page archive
+            c.drawRoundRect(3,7,21,20,2,2,paint);c.drawRoundRect(2,3,22,8,2,2,paint);c.drawLine(9,12,15,12,paint);break;
+        }c.restore();
+      }
+    }
+    private void menu(){
+      hideKey();
+      Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+      LinearLayout panel=column();panel.setPadding(dp(12),dp(9),dp(12),dp(12));panel.setBackground(rounded(BG,22));
+      View grip=new View(this);grip.setBackground(rounded(0xffc4cece,3));LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(dp(32),dp(4));gp.gravity=Gravity.CENTER_HORIZONTAL;gp.bottomMargin=dp(8);panel.addView(grip,gp);
+      String[] labels={"새 탭","즐겨찾기 추가","즐겨찾기","방문 기록","설정","가로 화면","앱 정보","광고 차단","현재 페이지 추가","저장한 페이지"};
+      String[] descriptions={"새 탭","즐겨찾기 추가","즐겨찾기","방문 기록","설정","가로 화면","앱 정보","광고 차단 설정","현재 페이지 추가 (오프라인 저장)","저장한 페이지"};
+      for(int start=0;start<labels.length;start+=4){
+        LinearLayout rr=row();panel.addView(rr,new LinearLayout.LayoutParams(-1,dp(70)));
+        for(int j=0;j<Math.min(4,labels.length-start);j++){
+          final int n=start+j;LinearLayout tile=column();tile.setGravity(Gravity.CENTER);tile.setFocusable(true);
+          tile.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,12)));
+          rr.addView(tile,new LinearLayout.LayoutParams(0,-1,1));tile.addView(new MenuIcon(n),new LinearLayout.LayoutParams(-1,dp(34)));
+          TextView label=text(labels[n],12,menuActive(n)?MINT_INK:INK);label.setSingleLine(true);tile.addView(label,new LinearLayout.LayoutParams(-1,dp(26)));
+          tile.setContentDescription(descriptions[n]);tile.setOnClickListener(v->{d.dismiss();menuAction(n);});
+        }
+      }
+      d.setContentView(panel);d.setCanceledOnTouchOutside(true);showSheet(d);
+    }
+    private void menuAction(int n){switch(n){case 0:if(tabs.size()<12)createTab(true,true);break;case 1:if(!active.home){record(bookmarks,"bookmarks",active);updateBookmarkButton();toast("즐겨찾기 저장");}break;case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:setRequestedOrientation(getResources().getConfiguration().orientation==2?ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED:ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);break;case 6:LinearLayout info=column();Dialog about=sheet("KARY Browser "+updater.currentName(),info);TextView desc=sheetText(updater.componentSummary()+"\n독립 개발 앱",14,INK);desc.setPadding(dp(12),dp(12),dp(12),dp(12));info.addView(desc);info.addView(action("업데이트 관리",true,()->{about.dismiss();updater.show();}),new LinearLayout.LayoutParams(-1,dp(50)));showSheet(about);break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
+
+    private void saveCurrentOffline(){
+      Tab t=active;
+      if(t==null||t.home||!BrowserRules.webUrl(t.url)||!t.session.isOpen()){toast("저장할 웹페이지를 먼저 열어 주세요.");return;}
+      if(t.pendingUrl!=null||t.progress<100){toast("페이지 로딩이 끝난 후 저장해 주세요.");return;}
+      String url=t.url;offlinePages.save(t.session,t.title,url,()->!closing&&tabs.contains(t)&&url.equals(t.url));
+    }
+
+    private void openBlockerOptions(){WebExtension e=extensions[0];if(e==null||e.metaData==null||e.metaData.optionsPageUrl==null){toast("광고 차단 확장이 준비되지 않았습니다.");return;}if(tabs.size()>=12){toast("최대 12개 탭");return;}Tab t=createTab(true,false);t.home=false;t.url=e.metaData.optionsPageUrl;t.title="uBlock Origin";select(t);t.session.loadUri(t.url);}
+    private void homepageSettings(TextView settingLabel){
+      LinearLayout list=column();Dialog d=sheet("홈페이지",list);
+      EditText url=shortcutField("홈페이지 주소",homeUrl,true);list.addView(url,new LinearLayout.LayoutParams(-1,dp(54)));
+      LinearLayout.LayoutParams reset=new LinearLayout.LayoutParams(-1,dp(48));reset.topMargin=dp(10);list.addView(action("네이버 기본값",false,()->url.setText(DEFAULT_HOME_URL)),reset);
+      LinearLayout.LayoutParams save=new LinearLayout.LayoutParams(-1,dp(50));save.topMargin=dp(10);list.addView(action("저장",true,()->{
+        String u=shortcutUrl(url.getText().toString());if(u.isEmpty()){url.setError("올바른 웹사이트 주소를 입력해 주세요.");url.requestFocus();return;}
+        homeUrl=u;prefs.edit().putString("home_url",u).apply();settingLabel.setText("홈페이지\n"+homeUrl);sync();d.dismiss();toast("홈페이지 변경");
+      }),save);
+      showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+    }
+    private boolean extensionEnabled(int n){return !extBusy[n]&&extError[n].isEmpty()&&extensions[n]!=null&&extensions[n].metaData!=null&&extensions[n].metaData.enabled;}
+    private void tintSettingSwitch(Switch sw){
+      int[][] states={{android.R.attr.state_checked},{}};
+      sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{MINT,0xffaebabb}));
+      sw.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0xffc3f3e8,0xffdfe5e5}));
+    }
+    private void settings(){
+      LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생"};
+      TextView homeSetting=sheetText("홈페이지\n"+homeUrl,15,INK);homeSetting.setMaxLines(2);homeSetting.setEllipsize(android.text.TextUtils.TruncateAt.END);homeSetting.setBackground(rounded(PANEL,13));homeSetting.setOnClickListener(v->homepageSettings(homeSetting));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,dp(64));hp.bottomMargin=dp(8);list.addView(homeSetting,hp);
+      list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),new LinearLayout.LayoutParams(-1,dp(52)));
+      Switch[] switches=new Switch[2];
+      for(int i=0;i<2;i++){Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);sw.setChecked(desired[i]);tintSettingSwitch(sw);sw.setPadding(dp(12),dp(5),dp(12),dp(5));switches[i]=sw;list.addView(sw,new LinearLayout.LayoutParams(-1,dp(58)));TextView status=sheetText(extStatus(i),12,extensionEnabled(i)?MINT_INK:MUTED);list.addView(status,new LinearLayout.LayoutParams(-1,dp(30)));}
+      list.addView(action("저장",true,()->{for(int i=0;i<2;i++){boolean checked=switches[i].isChecked();if(desired[i]!=checked){desired[i]=checked;prefs.edit().putBoolean(i==0?"adblock":"background",checked).apply();if(extensions[i]!=null)applyExtension(i);}}if(!desired[1])PlaybackService.clear(this);else if(mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,foreground);sync();d.dismiss();}),new LinearLayout.LayoutParams(-1,dp(50)));
+      showSheet(d);
+    }
+
+    private String extStatus(int n){return extBusy[n]?"준비 중":!extError[n].isEmpty()?extError[n]:extensions[n]!=null&&extensions[n].metaData!=null&&extensions[n].metaData.enabled?"사용 중":"꺼짐";}
+    private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
+    @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home)active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
+    @Override protected void onStop(){persistTabs();foreground=false;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
+    @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
+    @Override protected void onDestroy(){closing=true;if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();super.onDestroy();}
+}

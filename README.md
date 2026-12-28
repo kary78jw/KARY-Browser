@@ -124,3 +124,6 @@ The updated app Java classes were compiled against Android API 35 and existing G
 
 ### Delivery 2.0.9 verification
 Verified Java compilation against Android API 35 and the GeckoView APIs present in the real 2.0.8 package (including saveAsPdf), DEX merge, versionCode 10, same release signing certificate, package verification, original engine/add-on bytes, 30 update policy checks, 19 offline archive checks, 5 browser rule checks, 6 automation tests, GitHub workflow YAML/shell syntax and generated release manifest. The APK retains the previous GeckoView engine rather than fetching a new one in this restricted build environment. Full Gradle/Actions remote execution and physical Android device offline/installation testing have not been performed. Actual GitHub distribution remains unconnected.
+
+## Initial GitHub repository asset transfer
+For this first GitHub upload only, the binary assets are bundled losslessly in `release/initial-binary-assets.zip`. Before local builds, run `python3 tools/restore_initial_assets.py` from the repository root. The release workflow restores and verifies these assets automatically, commits the expanded assets on the first successful release and removes the transfer archive. No signing key is included.

@@ -1,0 +1,187 @@
+name: KARY stable engine build and release
+
+on:
+  schedule:
+    # Every Monday and Thursday, 03:23 UTC (12:23 KST).
+    - cron: '23 3 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      refresh_components:
+        description: 'Check stable GeckoView and approved Mozilla add-ons'
+        required: true
+        type: boolean
+        default: true
+      force_release:
+        description: 'Publish a new app patch even if no component changed'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+concurrency:
+  group: kary-stable-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore exact initial binary assets
+        run: python3 tools/restore_initial_assets.py
+      - name: Verify repository and previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/kary-release"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          mkdir -p "$OUT"
+          visibility="$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)"
+          if [[ "$visibility" != "PUBLIC" ]]; then
+            echo "Public HTTPS release assets are needed by the Android app. Use an approved public distribution repository." >&2
+            exit 1
+          fi
+          previous="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty')"
+          if [[ -n "$previous" ]]; then
+            [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern update.json --dir "$OUT"
+            mv "$OUT/update.json" "$OUT/previous.json"
+            python3 - "$OUT/previous.json" "$previous" <<'PY'
+          import json,sys
+          j=json.load(open(sys.argv[1]))
+          assert "v"+j["versionName"]==sys.argv[2], "Previous manifest tag mismatch"
+          PY
+          fi
+      - name: Check trusted stable upstream components
+        env:
+          REFRESH: ${{ github.event_name == 'schedule' || inputs.refresh_components }}
+        run: |
+          set -euo pipefail
+          printf '[]\n' > "$OUT/changes.json"
+          if [[ "$REFRESH" == "true" ]]; then
+            python3 tools/refresh_components.py --report "$OUT/changes.json"
+          fi
+      - name: Plan monotonic release version
+        id: plan
+        env:
+          FORCE: ${{ inputs.force_release }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -f "$OUT/previous.json" ]]; then args+=(--previous "$OUT/previous.json"); fi
+          if [[ "$FORCE" == "true" ]]; then args+=(--force); fi
+          python3 tools/prepare_release.py "${args[@]}" --changes "$OUT/changes.json" --repository "$GITHUB_REPOSITORY" --output "$OUT/plan.txt" --notes "$OUT/notes.txt"
+          cat "$OUT/plan.txt" >> "$GITHUB_OUTPUT"
+      - name: No release needed
+        if: steps.plan.outputs.publish == 'false'
+        run: echo "Already current; no APK or release created."
+      - uses: actions/setup-java@v4
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          gradle-version: '9.5.0'
+      - name: Install pinned Android SDK
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "platform-tools"
+      - name: Run host-side offline, browser and release policy tests
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT/tests"
+          SRC=app/src/main/java/app/kary/browser/gecko
+          javac -d "$OUT/tests" "$SRC/BrowserRules.java" "$SRC/UpdatePolicy.java" "$SRC/OfflineArchive.java" tests/BrowserRulesTest.java tests/UpdatePolicyTest.java tests/OfflineArchiveTest.java
+          java -cp "$OUT/tests" app.kary.browser.gecko.BrowserRulesTest
+          java -cp "$OUT/tests" app.kary.browser.gecko.UpdatePolicyTest
+          java -cp "$OUT/tests" app.kary.browser.gecko.OfflineArchiveTest
+          python3 tests/test_release_automation.py
+      - name: Build and lint against actual pinned GeckoView AAR
+        if: steps.plan.outputs.publish == 'true'
+        run: gradle --no-daemon :app:assembleRelease :app:lintRelease
+      - name: Verify unsigned package, engine source and extension integrity
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          python3 tests/verify_apk.py "$apk"
+          python3 tools/engine_info.py "$apk" --expected "$(python3 -c 'import json;print(json.load(open("app/src/main/assets/kary-engine-versions.json"))["geckoView"])')"
+          python3 - "$apk" <<'PY'
+          import pathlib,sys,zipfile
+          sys.path.insert(0,"tools")
+          from engine_info import engine_info
+          info=engine_info(sys.argv[1])
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert info["sourceUrl"] in z.read("assets/licenses/THIRD_PARTY.txt").decode(), "Missing exact Gecko source notice"
+          PY
+      - name: Sign with original KARY release key and verify
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          KARY_KEYSTORE_B64: ${{ secrets.KARY_KEYSTORE_B64 }}
+          KARY_KEYSTORE_PASSWORD: ${{ secrets.KARY_KEYSTORE_PASSWORD }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test -n "$KARY_KEYSTORE_B64" && test -n "$KARY_KEYSTORE_PASSWORD"
+          keydir="$(mktemp -d)"
+          trap 'rm -rf "$keydir"' EXIT
+          umask 077
+          printf '%s' "$KARY_KEYSTORE_B64" | base64 --decode > "$keydir/kary.p12"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$OUT/aligned.apk"
+          "$bt/apksigner" sign --ks "$keydir/kary.p12" --ks-key-alias karybrowser --ks-pass env:KARY_KEYSTORE_PASSWORD --out "$OUT/KARY-Browser-Gecko.apk" "$OUT/aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$OUT/KARY-Browser-Gecko.apk"
+          "$bt/zipalign" -c -P 16 4 "$OUT/KARY-Browser-Gecko.apk"
+          python3 tools/make_update_manifest.py "$OUT/KARY-Browser-Gecko.apk" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/KARY-Browser-Gecko.apk" -o "$OUT/update.json" --notes "$(cat "$OUT/notes.txt")" --aapt "$bt/aapt" --apksigner "$bt/apksigner"
+          # make_update_manifest enforces the known KARY signing certificate.
+      - name: Commit verified release sources and archive
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [[ -f release/initial-binary-assets.zip ]]; then
+            git rm release/initial-binary-assets.zip
+          fi
+          git add app/build.gradle app/src/main/assets upstream
+          if ! git diff --cached --quiet; then
+            git commit -m "Build verified KARY stable release"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+          git rev-parse HEAD > "$OUT/commit.txt"
+          git archive --format=zip --prefix=KARY-Browser-Gecko-v2.0/ -o "$OUT/KARY-Browser-Gecko-source.zip" HEAD
+      - name: Publish atomic GitHub release with verified assets
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          commit="$(cat "$OUT/commit.txt")"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,body,targetCommitish > "$OUT/draft.json" 2>/dev/null; then
+            python3 - "$OUT/draft.json" "$commit" <<'PY'
+          import json,sys
+          j=json.load(open(sys.argv[1]))
+          assert j["isDraft"] and j["body"].startswith("KARY-CI managed release") and j["targetCommitish"]==sys.argv[2], "Existing release is not this workflow's matching draft"
+          PY
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$commit" --title "KARY Browser $VERSION" --notes-file "$OUT/notes.txt" --draft
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$OUT/KARY-Browser-Gecko.apk" "$OUT/update.json" "$OUT/KARY-Browser-Gecko-source.zip"
+          mkdir -p "$OUT/verify-remote"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$OUT/verify-remote" --pattern KARY-Browser-Gecko.apk --pattern update.json --pattern KARY-Browser-Gecko-source.zip
+          for file in KARY-Browser-Gecko.apk update.json KARY-Browser-Gecko-source.zip; do cmp "$OUT/$file" "$OUT/verify-remote/$file"; done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Published verified release $TAG"

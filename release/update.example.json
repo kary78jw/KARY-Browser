@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "packageName": "app.kary.browser.gecko",
+  "versionCode": 10,
+  "versionName": "2.0.9",
+  "apkUrl": "https://example.invalid/KARY-Browser-Gecko.apk",
+  "sha256": "eb68fa3bb1478c7f443d68f02a12ebac8ed9e322c2815b1c0f3e6f8a408dafbf",
+  "sizeBytes": 102884795,
+  "components": {
+    "geckoView": "162.0.20261218144139",
+    "uBlockOrigin": "1.78.2",
+    "videoBackgroundPlayFix": "1.8.1"
+  },
+  "releaseNotes": "2.0.9 오프라인 저장 및 자동 빌드·배포 준비"
+}
