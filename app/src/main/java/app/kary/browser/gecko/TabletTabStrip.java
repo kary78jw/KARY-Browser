@@ -27,8 +27,8 @@ final class TabletTabStrip<T> extends LinearLayout {
         void move(T from,T to);
     }
 
-    private static final int INK=0xff3a3a3a,MUTED=0xff686868,PANEL=0xffeef3f4,
-        MINT=0xff65ddc5,SELECTED=0xffd9f6ef,OUTLINE=0xff279e87;
+    private static final int INK=0xff3a3a3a,MUTED=0xff686868,PANEL=0xfff3f8f7,
+        MINT=0xff65ddc5,SELECTED=0xffe2f8f1,OUTLINE=0xff279e87;
     private final Adapter<T> adapter;
     private final HorizontalScrollView scroller;
     private final LinearLayout strip;
@@ -44,15 +44,24 @@ final class TabletTabStrip<T> extends LinearLayout {
 
     private final class Chip {
         final LinearLayout container;
-        final TextView label,close;
+        final TextView badge,label,close;
+        final View divider;
         Chip(T tab){
             container=new LinearLayout(getContext());container.setGravity(Gravity.CENTER_VERTICAL);
-            label=text("",14,INK);label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-            label.setPadding(dp(12),0,0,0);label.setSingleLine(true);
+            badge=text("",11,0xff39796f);badge.setTypeface(null,Typeface.BOLD);
+            badge.setBackground(background(0xffe0efeb,6,0));
+            badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LayoutParams bp=new LayoutParams(dp(20),dp(20));bp.leftMargin=dp(8);bp.rightMargin=dp(7);
+            container.addView(badge,bp);
+            label=text("",13,INK);label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            label.setPadding(0,0,dp(3),0);label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);label.setFocusable(true);
             container.addView(label,new LayoutParams(0,-1,1));
-            close=text("×",22,MUTED);close.setFocusable(true);
+            close=text("×",19,MUTED);close.setFocusable(true);
             container.addView(close,new LayoutParams(dp(44),-1));
+            divider=new View(getContext());divider.setBackgroundColor(0xffd5e2df);
+            divider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            container.addView(divider,new LayoutParams(dp(1),dp(20)));
             label.setOnClickListener(v->adapter.select(tab));container.setOnClickListener(v->adapter.select(tab));
             close.setOnClickListener(v->adapter.close(tab));
             label.setOnLongClickListener(v->startDrag(tab,container));
@@ -62,17 +71,17 @@ final class TabletTabStrip<T> extends LinearLayout {
 
     TabletTabStrip(Context context,Adapter<T> adapter){
         super(context);this.adapter=adapter;
-        setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setBackgroundColor(0xfff8fbfa);
-        setPadding(dp(12),dp(4),dp(12),dp(4));setVisibility(GONE);
+        setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setBackgroundColor(PANEL);
+        setPadding(dp(10),dp(2),dp(10),dp(2));setVisibility(GONE);
         scroller=new HorizontalScrollView(context);scroller.setHorizontalScrollBarEnabled(false);
         scroller.setFillViewport(false);scroller.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         addView(scroller,new LayoutParams(0,-1,1));
         strip=new LinearLayout(context);strip.setGravity(Gravity.CENTER_VERTICAL);
         scroller.addView(strip,new HorizontalScrollView.LayoutParams(-2,-1));
         scroller.setOnDragListener(this::onStripDrag);
-        plus=text("+",25,0xff39796f);plus.setTypeface(null,Typeface.BOLD);
-        plus.setContentDescription("새 탭");plus.setFocusable(true);plus.setBackground(background(MINT,10,0));
-        LayoutParams p=new LayoutParams(dp(48),-1);p.leftMargin=dp(6);addView(plus,p);
+        plus=text("+",23,0xff39796f);plus.setTypeface(null,Typeface.BOLD);
+        plus.setContentDescription("새 탭");plus.setFocusable(true);plus.setBackground(background(SELECTED,10,0));
+        LayoutParams p=new LayoutParams(dp(44),-1);p.leftMargin=dp(6);addView(plus,p);
         plus.setOnClickListener(v->adapter.add());
     }
 
@@ -103,6 +112,8 @@ final class TabletTabStrip<T> extends LinearLayout {
             Chip chip=chips.get(tab);
             String title=adapter.title(tab);
             if(!title.contentEquals(chip.label.getText()))chip.label.setText(title);
+            String monogram=title.isEmpty()?"K":new String(Character.toChars(title.codePointAt(0))).toUpperCase(java.util.Locale.ROOT);
+            if(!TextUtils.equals(monogram,chip.badge.getText()))chip.badge.setText(monogram);
             String label=title+(tab==active?" · 현재 탭":""), closeLabel=title+" 탭 닫기";
             if(!TextUtils.equals(label,chip.label.getContentDescription()))chip.label.setContentDescription(label);
             if(!TextUtils.equals(closeLabel,chip.close.getContentDescription()))chip.close.setContentDescription(closeLabel);
@@ -123,9 +134,11 @@ final class TabletTabStrip<T> extends LinearLayout {
     private void style(T tab){
         Chip chip=chips.get(tab);if(chip==null)return;
         boolean active=selected==tab,target=dropTarget==tab&&dragged!=tab;
-        chip.container.setBackground(background(active?SELECTED:PANEL,10,target?OUTLINE:active?MINT:0));
+        chip.container.setBackground(background(active?SELECTED:PANEL,9,target?OUTLINE:active?MINT:0));
         chip.container.setAlpha(dragged==tab?.55f:1f);
         chip.label.setSelected(active);chip.label.setTypeface(null,active?Typeface.BOLD:Typeface.NORMAL);
+        chip.close.setVisibility(active?VISIBLE:GONE);
+        chip.divider.setVisibility(active?GONE:VISIBLE);
     }
     private void scrollToSelected(int restoreX){
         final T tab=selected;final long revision=++scrollRevision;

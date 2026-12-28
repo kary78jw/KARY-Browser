@@ -58,6 +58,8 @@ public class MainActivity extends Activity {
     private final ArrayList<GeckoSession> resetPendingSessions=new ArrayList<>();
     private LinearLayout root,top,bottom,addressField,homePage,homeQuick,homeShortcutsGrid;
     private TabletTabStrip<Tab> tabletTabStrip;
+    private LinearLayout tabletNavLeft,tabletNavRight;
+    private boolean tabletToolbar;
     private ScrollView homeScroll;
     private int homeColumnsRendered=-1;
     private View refreshControl;
@@ -71,7 +73,7 @@ public class MainActivity extends Activity {
     private View homePanel;
     private EditText address,homeSearch;
     private View shield;
-    private TextView tabsButton,back,forward;
+    private TextView tabsButton,back,forward,homeButton,menuButton;
     private ProgressBar progress;
     private boolean foreground=false,fullscreen=false,closing=false;
     private int previousOrientation;
@@ -129,10 +131,11 @@ public class MainActivity extends Activity {
       boolean changed=!next.sameWindow(responsive);
       responsive=next;
       if(changed){
-        height(top,next.topBarHeight);height(bottom,next.bottomBarHeight);
-        top.setGravity(Gravity.CENTER);top.setPadding(dp(next.expanded?16:8),dp(next.expanded?9:7),dp(next.expanded?16:8),dp(next.expanded?9:7));
+        height(top,next.topBarHeight);height(bottom,next.bottomBarHeight);height(tabletTabStrip,next.tabStripHeight);
+        top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(next.toolbarPadding),dp(next.expanded?5:7),dp(next.toolbarPadding),dp(next.expanded?5:7));
         address.setTextSize(next.expanded?16:14);
         widthControl(shield,next.expanded?48:42);widthControl(refreshControl,next.expanded?48:42);
+        placeNavigation(next);
         if(homePage!=null)applyHomeLayout(next);
         if(menuDialog!=null&&menuDialog.isShowing())applyMenuLayout(menuDialog,next);
         for(Dialog dialog:new ArrayList<>(responsiveSheets.keySet()))if(dialog!=null){
@@ -140,14 +143,28 @@ public class MainActivity extends Activity {
         }
         if(updater!=null)updater.resizeDialog(next);
       }
-      int available=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
-      LinearLayout.LayoutParams field=(LinearLayout.LayoutParams)addressField.getLayoutParams();
-      int fieldWidth=next.expanded?Math.min(dp(next.addressWidth),Math.max(dp(100),(available>0?available:dp(next.width))-dp(32))):0;
-      float fieldWeight=next.expanded?0:1;
-      if(field.width!=fieldWidth||field.weight!=fieldWeight){field.width=fieldWidth;field.weight=fieldWeight;addressField.setLayoutParams(field);}
-      int side=next.expanded?Math.max(dp(6),((available>0?available:dp(next.width))-dp(next.navWidth))/2):dp(5);
-      if(bottom.getPaddingLeft()!=side||bottom.getPaddingRight()!=side)bottom.setPadding(side,0,side,0);
       refreshTabletTabs();reflowTabGrid();
+    }
+    // Reparent only the navigation controls. GeckoView, address field, focus,
+    // and all session objects remain in place during rotation or multi-window resize.
+    private void placeNavigation(ResponsiveLayout l){
+      if(tabletToolbar!=l.expanded){
+        tabletToolbar=l.expanded;
+        TextView[] controls={back,forward,homeButton,tabsButton,menuButton};
+        for(TextView control:controls)if(control.getParent() instanceof ViewGroup)((ViewGroup)control.getParent()).removeView(control);
+        for(int i=0;i<controls.length;i++){
+          LinearLayout parent=tabletToolbar?(i<3?tabletNavLeft:tabletNavRight):bottom;
+          parent.addView(controls[i],tabletToolbar?new LinearLayout.LayoutParams(dp(l.toolbarControlWidth),-1):new LinearLayout.LayoutParams(0,-1,1));
+        }
+      }
+      tabletNavLeft.setVisibility(tabletToolbar?View.VISIBLE:View.GONE);
+      tabletNavRight.setVisibility(tabletToolbar?View.VISIBLE:View.GONE);
+      applyChromeVisibility();
+    }
+    private void applyChromeVisibility(){
+      top.setVisibility(fullscreen?View.GONE:View.VISIBLE);
+      bottom.setVisibility(fullscreen||tabletToolbar?View.GONE:View.VISIBLE);
+      progress.setVisibility(fullscreen?View.GONE:View.VISIBLE);
     }
     private void widthControl(View view,int width){
       if(view==null)return;ViewGroup.LayoutParams p=view.getLayoutParams();
@@ -259,9 +276,11 @@ public class MainActivity extends Activity {
         @Override public void add(){if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;hideKey();if(tabs.size()<12)createTab(true,true);else toast("최대 12개 탭");}
         @Override public void move(Tab from,Tab to){if(liveTab(from)&&liveTab(to)&&TabSessionBinding.moveTo(tabs,from,to)){persistTabs();if(tabsGrid!=null)renderTabGrid();}}
       });
-      root.addView(tabletTabStrip,new LinearLayout.LayoutParams(-1,dp(54)));
+      root.addView(tabletTabStrip,new LinearLayout.LayoutParams(-1,0));
       top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));root.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
+      tabletNavLeft=row();tabletNavLeft.setVisibility(View.GONE);top.addView(tabletNavLeft,new LinearLayout.LayoutParams(-2,-1));
       LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
+      tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
       address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);
       address.setOnFocusChangeListener((v,focused)->presentAddress(focused));presentAddress(false);
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
@@ -276,7 +295,7 @@ public class MainActivity extends Activity {
       gecko=new GeckoView(this);gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
-      navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});navButton("menu","메뉴",()->menu());
+      homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
       root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)scheduleResizeUi();});
       refreshResponsiveLayout();
     }
@@ -755,7 +774,7 @@ public class MainActivity extends Activity {
     }
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||!isHomePage(active))go(homeUrl);}
     private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
-    private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);top.setVisibility(full?View.GONE:View.VISIBLE);bottom.setVisibility(full?View.GONE:View.VISIBLE);progress.setVisibility(full?View.GONE:View.VISIBLE);refreshTabletTabs();bars(full);}
+    private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
     private void presentAddress(boolean editing){
       if(address==null)return;
       String url=active==null||active.home?"":active.url;
@@ -1191,7 +1210,7 @@ public class MainActivity extends Activity {
       d.show();Window w=d.getWindow();
       if(w!=null){
         w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.RIGHT|Gravity.BOTTOM);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        applyMenuLayout(d,windowLayout());
+        applyMenuLayout(d,responsive==null?windowLayout():responsive);
       }
     }
     private void applyMenuLayout(Dialog d,ResponsiveLayout l){
@@ -1202,10 +1221,12 @@ public class MainActivity extends Activity {
           View label=((LinearLayout)tile).getChildAt(1);if(label instanceof TextView)((TextView)label).setTextSize(l.expanded?15:14);
         }
       }
-      int width=dp(l.menuWidth),height=Math.min(dp(8*l.menuRowHeight+16),Math.max(dp(100),root.getHeight()-dp(100)));
+      int usable=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();
+      int limit=l.expanded?usable-dp(l.menuAnchorOffset+12):root.getHeight()-dp(100);
+      int width=dp(l.menuWidth),height=Math.min(dp(8*l.menuRowHeight+16),Math.max(dp(100),limit));
+      w.setGravity(Gravity.RIGHT|(l.expanded?Gravity.TOP:Gravity.BOTTOM));
       w.setLayout(width,height);WindowManager.LayoutParams attrs=w.getAttributes();
-      int side=l.expanded?Math.max(dp(6),(root.getWidth()-root.getPaddingLeft()-root.getPaddingRight()-dp(l.navWidth))/2):dp(5);
-      attrs.x=dp(8)+Math.max(0,side-dp(5));attrs.y=dp(l.bottomBarHeight+2);attrs.dimAmount=.16f;w.setAttributes(attrs);
+      attrs.x=dp(8);attrs.y=dp(l.menuAnchorOffset);attrs.dimAmount=.16f;w.setAttributes(attrs);
     }
     private void menuAction(int n){switch(n){case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:toggleDesktopMode();break;case 6:LinearLayout info=column();Dialog about=sheet("KARY Browser "+updater.currentName(),info);TextView desc=sheetText(updater.componentSummary()+"\n독립 개발 앱",14,INK);desc.setPadding(dp(12),dp(12),dp(12),dp(12));showSheet(about);break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
 

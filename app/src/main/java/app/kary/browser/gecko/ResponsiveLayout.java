@@ -5,6 +5,7 @@ final class ResponsiveLayout {
     final int width,height;
     final boolean expanded;
     final int topBarHeight,bottomBarHeight,addressWidth,navWidth;
+    final int tabStripHeight,toolbarPadding,toolbarControlWidth,menuAnchorOffset;
     final int tabColumns,tabGridWidth,tabGridPadding,tabMargin,tabCardHeight;
     final int homeWidth,homeColumns,homeTopPadding;
     final int dialogWidth,dialogBodyHeight,menuWidth,menuRowHeight;
@@ -13,10 +14,14 @@ final class ResponsiveLayout {
         width=Math.max(1,widthDp);height=Math.max(1,heightDp);
         // Short landscape phones keep their compact chrome; large resizable windows expand.
         expanded=width>=600&&height>=480;
-        topBarHeight=expanded?66:58;
-        bottomBarHeight=expanded?64:60;
-        addressWidth=expanded?Math.min(920,width-32):-1;
-        navWidth=expanded?Math.min(680,width-24):-1;
+        topBarHeight=58;
+        bottomBarHeight=expanded?0:60;
+        tabStripHeight=expanded?48:0;
+        toolbarPadding=expanded?10:8;
+        toolbarControlWidth=expanded?48:0;
+        navWidth=expanded?5*toolbarControlWidth:-1;
+        addressWidth=expanded?width-2*toolbarPadding-navWidth:-1;
+        menuAnchorOffset=expanded?tabStripHeight+topBarHeight+2:bottomBarHeight+2;
 
         tabGridWidth=expanded?Math.min(1440,width):-1;
         tabGridPadding=expanded?20:10;
@@ -39,7 +44,7 @@ final class ResponsiveLayout {
     }
     // Fixed plus button and padding stay visible; overflow scrolls horizontally.
     int stripTabWidth(int count){
-        return expanded?clamp((width-78)/Math.max(1,count)-6,128,216):0;
+        return expanded?clamp((width-72)/Math.max(1,count)-6,144,248):0;
     }
     int readableWidth(int cap){
         return expanded?Math.min(cap,width-32):-1;

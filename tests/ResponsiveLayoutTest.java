@@ -14,14 +14,14 @@ final class ResponsiveLayoutTest {
         check(narrow.tabColumns==1&&narrow.homeColumns==3);
         ResponsiveLayout smallTablet=new ResponsiveLayout(600,920);
         check(smallTablet.expanded&&smallTablet.tabColumns==3&&smallTablet.homeColumns==5);
-        check(smallTablet.addressWidth==568&&smallTablet.navWidth==576);
+        check(smallTablet.addressWidth==340&&smallTablet.navWidth==240);
         check(smallTablet.dialogWidth==552&&smallTablet.readableWidth(840)==568);
         ResponsiveLayout tablet=new ResponsiveLayout(800,1200);
         check(tablet.expanded&&tablet.tabColumns==3&&tablet.homeColumns==6);
         check(tablet.tabCardHeight>=200&&tablet.tabCardHeight<=320);
         ResponsiveLayout wide=new ResponsiveLayout(1200,800);
         check(wide.expanded&&wide.tabColumns==5&&wide.tabCardHeight>=200&&wide.tabCardHeight<=320);
-        check(wide.addressWidth==920&&wide.navWidth==680&&wide.homeWidth==840&&wide.dialogWidth==620);
+        check(wide.addressWidth==940&&wide.navWidth==240&&wide.homeWidth==840&&wide.dialogWidth==620);
         check(wide.readableWidth(840)==840);
         check(new ResponsiveLayout(900,600).tabColumns==4);
         check(new ResponsiveLayout(2000,1100).tabGridWidth==1440);
@@ -45,12 +45,21 @@ final class ResponsiveLayoutTest {
         for(int n=1;n<=12;n++){
             check(phone.stripTabWidth(n)==0);
             check(landscape.stripTabWidth(n)==0);
-            check(smallTablet.stripTabWidth(n)>=128&&smallTablet.stripTabWidth(n)<=216);
-            check(wide.stripTabWidth(n)>=128&&wide.stripTabWidth(n)<=216);
+            check(smallTablet.stripTabWidth(n)>=144&&smallTablet.stripTabWidth(n)<=248);
+            check(wide.stripTabWidth(n)>=144&&wide.stripTabWidth(n)<=248);
         }
-        check(smallTablet.stripTabWidth(1)==216);
-        check(smallTablet.stripTabWidth(12)==128);
-        check(wide.stripTabWidth(4)==216);
+        check(smallTablet.stripTabWidth(1)==248);
+        check(smallTablet.stripTabWidth(12)==144);
+        check(wide.stripTabWidth(4)==248);
+        check(phone.tabStripHeight==0&&phone.bottomBarHeight==60&&phone.menuAnchorOffset==62);
+        check(landscape.tabStripHeight==0&&landscape.bottomBarHeight==60);
+        check(smallTablet.tabStripHeight==48&&smallTablet.bottomBarHeight==0&&smallTablet.toolbarControlWidth==48);
+        check(wide.menuAnchorOffset==108&&wide.topBarHeight==58);
+        for(int w:new int[]{600,640,768,900,1200,1800}){
+            ResponsiveLayout l=new ResponsiveLayout(w,720);
+            check(l.addressWidth+5*l.toolbarControlWidth+2*l.toolbarPadding==w);
+            check(l.addressWidth>=340&&l.bottomBarHeight==0);
+        }
         System.out.println("Responsive layout: "+checks+" checks passed");
     }
     private static void check(boolean ok){checks++;if(!ok)throw new AssertionError("check "+checks);}
