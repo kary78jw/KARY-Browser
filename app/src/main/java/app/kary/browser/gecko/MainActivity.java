@@ -25,7 +25,8 @@ public class MainActivity extends Activity {
     private final WebExtension[] extensions=new WebExtension[2];
     private final boolean[] extBusy={true,true};
     private boolean[] desired={true,true};
-    private final String[] extError={"",""};
+    private Switch[] settingSwitches;
+    private boolean syncingSettingSwitches;
     private final ArrayList<Tab> tabs=new ArrayList<>();
     private Tab active,mediaOwner;
     private Dialog tabsDialog;
@@ -173,7 +174,7 @@ public class MainActivity extends Activity {
     private void hideKey(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();}
     private void setupExtensions(){
       WebExtensionController ctl=runtime.getWebExtensionController();
-      for(int i=0;i<2;i++){final int n=i;ctl.ensureBuiltIn("resource://android/assets/"+EXT_PATH[n]+"/",EXT_ID[n]).accept(e->runOnUiThread(()->{if(closing)return;extensions[n]=e;bindExtension(e);applyExtension(n);}),err->runOnUiThread(()->{extBusy[n]=false;extError[n]="확장 설치 실패";sync();resumePending();}));}
+      for(int i=0;i<2;i++){final int n=i;ctl.ensureBuiltIn("resource://android/assets/"+EXT_PATH[n]+"/",EXT_ID[n]).accept(e->runOnUiThread(()->{if(closing)return;extensions[n]=e;bindExtension(e);applyExtension(n);}),err->runOnUiThread(()->{if(closing)return;extBusy[n]=false;refreshSettingSwitch(n);sync();resumePending();if(settingSwitches!=null)toast(labelsForExtension(n)+" 준비 실패");}));}
     }
     private void setupOfflineCapture(){
       runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/offline-capture/",OfflineCapture.ID).accept(e->runOnUiThread(()->{
@@ -190,12 +191,57 @@ public class MainActivity extends Activity {
       @Override public GeckoResult<AllowOrDeny> onCloseTab(WebExtension x,GeckoSession s){handler.post(()->closeTab(t));return GeckoResult.fromValue(AllowOrDeny.ALLOW);}
       @Override public GeckoResult<AllowOrDeny> onUpdateTab(WebExtension x,GeckoSession s,WebExtension.UpdateTabDetails d){if(Boolean.TRUE.equals(d.active))handler.post(()->select(t));return GeckoResult.fromValue(AllowOrDeny.ALLOW);}
     });}
+    private String labelsForExtension(int i){return i==0?"광고 차단":"백그라운드 재생";}
+    private String extensionPref(int i){return i==0?"adblock":"background";}
+    private void refreshSettingSwitch(int i){
+      if(settingSwitches==null||settingSwitches[i]==null)return;
+      Switch sw=settingSwitches[i];
+      boolean ready=extensions[i]!=null&&extensions[i].metaData!=null;
+      syncingSettingSwitches=true;
+      try{sw.setChecked(extBusy[i]?desired[i]:ready&&extensions[i].metaData.enabled);sw.setEnabled(ready&&!extBusy[i]);}
+      finally{syncingSettingSwitches=false;}
+    }
+    private void updateBackgroundPlaybackSetting(){
+      if(!desired[1]){
+        if(mediaOwner!=null&&mediaOwner.media!=null&&(mediaOwner!=active||!foreground))try{mediaOwner.media.pause();}catch(RuntimeException ignored){}
+        PlaybackService.clear(this);
+      }else if(mediaOwner!=null&&mediaOwner.media!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,foreground);
+    }
+    private void requestExtensionSetting(int i,boolean enabled){
+      if(syncingSettingSwitches||closing)return;
+      if(extBusy[i]||extensions[i]==null||extensions[i].metaData==null){refreshSettingSwitch(i);return;}
+      if(desired[i]==enabled&&extensions[i].metaData.enabled==enabled)return;
+      desired[i]=enabled;prefs.edit().putBoolean(extensionPref(i),enabled).apply();
+      if(i==1)updateBackgroundPlaybackSetting();
+      applyExtension(i);
+    }
+    private void extensionApplyFailed(int i,WebExtension previous){
+      if(closing)return;
+      extBusy[i]=false;
+      // Restore the last confirmed engine state rather than leaving a misleading switch.
+      if(previous!=null&&previous.metaData!=null){
+        desired[i]=previous.metaData.enabled;prefs.edit().putBoolean(extensionPref(i),desired[i]).apply();
+        if(i==1)updateBackgroundPlaybackSetting();
+      }
+      refreshSettingSwitch(i);sync();resumePending();toast(labelsForExtension(i)+" 설정을 적용하지 못했습니다.");
+    }
     private void applyExtension(int i){
-      WebExtension e=extensions[i];if(e==null){extBusy[i]=false;sync();return;}extBusy[i]=true;extError[i]="";sync();
+      WebExtension e=extensions[i];
+      if(e==null){extBusy[i]=false;refreshSettingSwitch(i);sync();return;}
+      extBusy[i]=true;refreshSettingSwitch(i);sync();
       boolean target=desired[i];
-      if(e.metaData!=null&&e.metaData.enabled==target){extBusy[i]=false;sync();resumePending();return;}
+      if(e.metaData!=null&&e.metaData.enabled==target){extBusy[i]=false;refreshSettingSwitch(i);sync();resumePending();return;}
       WebExtensionController ctl=runtime.getWebExtensionController();
-      (target?ctl.enable(e,WebExtensionController.EnableSource.USER):ctl.disable(e,WebExtensionController.EnableSource.USER)).accept(x->runOnUiThread(()->{if(closing)return;extensions[i]=x;bindExtension(x);extBusy[i]=false;if(desired[i]!=target){applyExtension(i);return;}sync();resumePending();}),err->runOnUiThread(()->{extBusy[i]=false;extError[i]="설정 적용 실패";sync();resumePending();}));
+      try{
+        (target?ctl.enable(e,WebExtensionController.EnableSource.USER):ctl.disable(e,WebExtensionController.EnableSource.USER)).accept(x->runOnUiThread(()->{
+          if(closing)return;
+          if(x==null||x.metaData==null){extensionApplyFailed(i,e);return;}
+          extensions[i]=x;bindExtension(x);extBusy[i]=false;
+          if(x.metaData.enabled!=target){extensionApplyFailed(i,x);return;}
+          if(desired[i]!=target){applyExtension(i);return;}
+          refreshSettingSwitch(i);sync();resumePending();
+        }),err->runOnUiThread(()->extensionApplyFailed(i,e)));
+      }catch(RuntimeException err){extensionApplyFailed(i,e);}
     }
     private boolean liveTab(Tab t){return TabSessionBinding.isLive(closing,clearingBrowsingData,tabs,t);}
     private void resumePending(){if(extBusy[0]||extBusy[1]||captureBusy||closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;for(Tab t:new ArrayList<>(tabs)){if(!TabSessionBinding.shouldResume(t.deferred,t.pendingUrl))continue;String u=t.pendingUrl;t.pendingUrl=null;if(t==active)go(u);else if(t.session.isOpen()){t.home=false;t.url=u;t.title=u;t.progress=1;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;t.session.loadUri(u);}}}
@@ -800,7 +846,7 @@ public class MainActivity extends Activity {
       }),save);
       showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
-    private boolean extensionEnabled(int n){return !extBusy[n]&&extError[n].isEmpty()&&extensions[n]!=null&&extensions[n].metaData!=null&&extensions[n].metaData.enabled;}
+    private boolean extensionEnabled(int n){return !extBusy[n]&&extensions[n]!=null&&extensions[n].metaData!=null&&extensions[n].metaData.enabled;}
     private void tintSettingSwitch(Switch sw){
       int[][] states={{android.R.attr.state_checked},{}};
       sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{MINT,0xffaebabb}));
@@ -809,14 +855,19 @@ public class MainActivity extends Activity {
     private void settings(){
       LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생"};
       TextView homeSetting=sheetText("홈페이지\n"+homeUrl,15,INK);homeSetting.setMaxLines(2);homeSetting.setEllipsize(android.text.TextUtils.TruncateAt.END);homeSetting.setBackground(rounded(PANEL,13));homeSetting.setOnClickListener(v->homepageSettings(homeSetting));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,dp(64));hp.bottomMargin=dp(8);list.addView(homeSetting,hp);
-      list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),new LinearLayout.LayoutParams(-1,dp(52)));
-      Switch[] switches=new Switch[2];
-      for(int i=0;i<2;i++){Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);sw.setChecked(desired[i]);tintSettingSwitch(sw);sw.setPadding(dp(12),dp(5),dp(12),dp(5));switches[i]=sw;list.addView(sw,new LinearLayout.LayoutParams(-1,dp(58)));TextView status=sheetText(extStatus(i),12,extensionEnabled(i)?MINT_INK:MUTED);list.addView(status,new LinearLayout.LayoutParams(-1,dp(30)));}
-      list.addView(action("저장",true,()->{for(int i=0;i<2;i++){boolean checked=switches[i].isChecked();if(desired[i]!=checked){desired[i]=checked;prefs.edit().putBoolean(i==0?"adblock":"background",checked).apply();if(extensions[i]!=null)applyExtension(i);}}if(!desired[1])PlaybackService.clear(this);else if(mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,foreground);sync();d.dismiss();}),new LinearLayout.LayoutParams(-1,dp(50)));
+      LinearLayout.LayoutParams update=new LinearLayout.LayoutParams(-1,dp(52));update.bottomMargin=dp(6);
+      list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),update);
+      Switch[] switches=new Switch[2];settingSwitches=switches;
+      for(int i=0;i<2;i++){
+        final int n=i;Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);
+        tintSettingSwitch(sw);sw.setPadding(dp(12),dp(2),dp(12),dp(2));
+        switches[i]=sw;refreshSettingSwitch(i);sw.setOnCheckedChangeListener((button,checked)->requestExtensionSetting(n,checked));
+        list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
+      }
+      d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
       showSheet(d);
     }
 
-    private String extStatus(int n){return extBusy[n]?"준비 중":!extError[n].isEmpty()?extError[n]:extensions[n]!=null&&extensions[n].metaData!=null&&extensions[n].metaData.enabled?"사용 중":"꺼짐";}
     private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
     @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home&&active.session.isOpen())active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
