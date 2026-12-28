@@ -162,8 +162,8 @@ final class OfflinePages {
             }).show();
     }
     private void actions(OfflineArchive.Entry e){
-        new AlertDialog.Builder(host).setTitle(e.title).setItems(new String[]{"오프라인으로 보기","온라인으로 보기","삭제"},(d,n)->{
-            if(n==0)showReader(e);else if(n==1)original(e);else delete(e);
+        new AlertDialog.Builder(host).setTitle(e.title).setItems(new String[]{"온라인으로 보기","삭제"},(d,n)->{
+            if(n==0)original(e);else if(n==1)delete(e);
         }).show();
     }
     private void original(OfflineArchive.Entry e){
