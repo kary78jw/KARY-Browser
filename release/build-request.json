@@ -1,13 +1,12 @@
 {
-  "versionName": "2.0.15",
-  "versionCode": 16,
+  "versionName": "2.0.16",
+  "versionCode": 17,
   "request": "Owner-requested build and deployment",
   "changes": [
-    "Tablet responsive UI",
-    "Saved-tab display recovery",
-    "Secure DNS resolver retry",
-    "CHZZK site filter",
-    "Pending UI and setting improvements"
+    "Tablet top tab strip and unified toolbar",
+    "Local site favicon rendering",
+    "Bookmark/history popup simplification",
+    "Dark gray browser UI typography"
   ],
-  "attempt": 3
+  "attempt": 1
 }

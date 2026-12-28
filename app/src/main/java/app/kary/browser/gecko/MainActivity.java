@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
     private SelfUpdate updater;
     private OfflinePages offlinePages;
     private final OfflineCapture offlineCapture=new OfflineCapture();
+    private WebExtension captureExtension;
     private boolean captureBusy=true;
     private boolean restoringTabs;
     private String lastTabSnapshot="";
@@ -84,7 +85,7 @@ public class MainActivity extends Activity {
       final SecureDnsPolicy.Attempt dnsAttempt=new SecureDnsPolicy.Attempt();
       String url="",title="새 탭",mediaTitle="",pendingUrl=null;
       boolean home=true,back=false,forward=false,playing=false,desktop=false,deferred=false;
-      int progress=0; MediaSession media; Bitmap thumbnail; String thumbnailUrl=""; int previewGeneration=0;
+      int progress=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage=""; int previewGeneration=0;
     }
     @Override public void onCreate(Bundle state){
       super.onCreate(state);
@@ -271,6 +272,7 @@ public class MainActivity extends Activity {
       bars(false);
       tabletTabStrip=new TabletTabStrip<>(this,new TabletTabStrip.Adapter<Tab>(){
         @Override public String title(Tab t){return t.home?"새 탭":BrowserRules.siteName(t.url,t.title);}
+        @Override public Bitmap icon(Tab t){return !t.home&&SiteIconPolicy.sameOrigin(t.siteIconPage,t.url)?t.siteIcon:null;}
         @Override public void select(Tab t){if(liveTab(t)){if(t!=active)MainActivity.this.select(t);if(t.deferred)openDeferred(t);}}
         @Override public void close(Tab t){if(liveTab(t))closeTab(t);}
         @Override public void add(){if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;hideKey();if(tabs.size()<12)createTab(true,true);else toast("최대 12개 탭");}
@@ -323,8 +325,30 @@ public class MainActivity extends Activity {
     }
     private void setupOfflineCapture(){
       runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/offline-capture/",OfflineCapture.ID).accept(e->runOnUiThread(()->{
-        if(closing)return;offlineCapture.setExtension(e);for(Tab t:tabs)offlineCapture.bind(t.session);captureBusy=false;resumePending();
+        if(closing)return;captureExtension=e;offlineCapture.setExtension(e);for(Tab t:tabs){offlineCapture.bind(t.session);bindSiteIcon(t);}captureBusy=false;resumePending();
       }),err->runOnUiThread(()->{if(closing)return;captureBusy=false;resumePending();}));
+    }
+    private void bindSiteIcon(Tab t){
+      if(captureExtension==null)return;
+      t.session.getWebExtensionController().setMessageDelegate(captureExtension,new WebExtension.MessageDelegate(){
+        @Override public GeckoResult<Object> onMessage(String app,Object message,WebExtension.MessageSender sender){
+          if(!"kary_site_icon".equals(app)||sender==null||sender.session!=t.session||!sender.isTopLevel()||!(message instanceof JSONObject))return GeckoResult.fromValue(false);
+          JSONObject data=(JSONObject)message;
+          String page=data.optString("url"),png=data.optString("png"),senderUrl=sender.url;
+          if(!"icon".equals(data.optString("type"))||png.isEmpty()||png.length()>SiteIconPolicy.MAX_BASE64||!SiteIconPolicy.sameDocument(page,senderUrl))return GeckoResult.fromValue(false);
+          runOnUiThread(()->{
+            if(!liveTab(t)||t.home||t.deferred||t.pendingUrl!=null||!SiteIconPolicy.sameDocument(page,t.url))return;
+            try{
+              byte[] raw=android.util.Base64.decode(png,android.util.Base64.NO_WRAP);
+              if(!SiteIconPolicy.validPng(raw))return;
+              Bitmap decoded=BitmapFactory.decodeByteArray(raw,0,raw.length);
+              if(decoded==null||decoded.getWidth()>SiteIconPolicy.MAX_SIDE||decoded.getHeight()>SiteIconPolicy.MAX_SIDE)return;
+              t.siteIcon=decoded;t.siteIconPage=page;refreshTabletTabs();
+            }catch(RuntimeException ignored){}
+          });
+          return GeckoResult.fromValue(true);
+        }
+      },"kary_site_icon");
     }
     private void bindExtension(WebExtension e){
       e.setTabDelegate(new WebExtension.TabDelegate(){
@@ -449,7 +473,7 @@ public class MainActivity extends Activity {
         @Override public void onDeactivated(GeckoSession s,MediaSession m){clearMedia(t);}
       });
       for(int i=0;i<CHZZK_EXT;i++)if(extensions[i]!=null)bindTabExtension(t,extensions[i]);
-      offlineCapture.bind(t.session);
+      offlineCapture.bind(t.session);bindSiteIcon(t);
       if(open)t.session.open(runtime);
       if(select&&open){t.home=false;t.url=homeUrl;t.title=shortcutName(homeUrl);t.progress=1;select(t);if(extensionsBusyFor(homeUrl)||captureBusy)t.pendingUrl=homeUrl;else go(homeUrl);}
       else if(select)select(t);else sync();persistTabs();return t;
@@ -961,7 +985,7 @@ public class MainActivity extends Activity {
         if(gecko.getSession()==t.session)gecko.releaseSession();
         active=null;removeHomePanel();
       }
-      offlineCapture.forget(t.session);if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.previewGeneration++;
+      offlineCapture.forget(t.session);if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.siteIcon=null;t.siteIconPage="";t.previewGeneration++;
       if(t.session.isOpen())t.session.close();
       if(tabs.isEmpty())createTab(true,true);
       else if(wasActive)select(tabs.get(Math.min(index,tabs.size()-1)));
@@ -1116,7 +1140,7 @@ public class MainActivity extends Activity {
         catch(RuntimeException e){closedSessions=false;}
       }
       for(Tab t:oldTabs){
-        t.previewGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.pendingUrl=null;t.url="";t.title="";t.mediaTitle="";
+        t.previewGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.siteIcon=null;t.siteIconPage="";t.pendingUrl=null;t.url="";t.title="";t.mediaTitle="";
         try{offlineCapture.forget(t.session);}catch(RuntimeException e){closedSessions=false;}
         try{if(t.media!=null)t.media.stop();}catch(RuntimeException e){closedSessions=false;}finally{t.media=null;t.playing=false;}
         if(t.session.isOpen()){

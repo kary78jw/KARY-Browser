@@ -3,6 +3,7 @@ package app.kary.browser.gecko;
 import android.content.ClipData;
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.DragEvent;
@@ -11,6 +12,8 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.HorizontalScrollView;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
@@ -21,6 +24,7 @@ import java.util.List;
 final class TabletTabStrip<T> extends LinearLayout {
     interface Adapter<T> {
         String title(T tab);
+        Bitmap icon(T tab);
         void select(T tab);
         void close(T tab);
         void add();
@@ -46,13 +50,21 @@ final class TabletTabStrip<T> extends LinearLayout {
         final LinearLayout container;
         final TextView badge,label,close;
         final View divider;
+        final ImageView favicon;
+        Bitmap shownIcon;
         Chip(T tab){
             container=new LinearLayout(getContext());container.setGravity(Gravity.CENTER_VERTICAL);
             badge=text("",11,0xff39796f);badge.setTypeface(null,Typeface.BOLD);
             badge.setBackground(background(0xffe0efeb,6,0));
             badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            FrameLayout iconSlot=new FrameLayout(getContext());
+            iconSlot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            iconSlot.addView(badge,new FrameLayout.LayoutParams(-1,-1));
+            favicon=new ImageView(getContext());favicon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            favicon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);favicon.setVisibility(GONE);
+            iconSlot.addView(favicon,new FrameLayout.LayoutParams(-1,-1));
             LayoutParams bp=new LayoutParams(dp(20),dp(20));bp.leftMargin=dp(8);bp.rightMargin=dp(7);
-            container.addView(badge,bp);
+            container.addView(iconSlot,bp);
             label=text("",13,INK);label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
             label.setPadding(0,0,dp(3),0);label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);label.setFocusable(true);
@@ -114,6 +126,11 @@ final class TabletTabStrip<T> extends LinearLayout {
             if(!title.contentEquals(chip.label.getText()))chip.label.setText(title);
             String monogram=title.isEmpty()?"K":new String(Character.toChars(title.codePointAt(0))).toUpperCase(java.util.Locale.ROOT);
             if(!TextUtils.equals(monogram,chip.badge.getText()))chip.badge.setText(monogram);
+            Bitmap icon=adapter.icon(tab);
+            if(icon!=chip.shownIcon){
+                chip.shownIcon=icon;chip.favicon.setImageBitmap(icon);
+                chip.favicon.setVisibility(icon==null?GONE:VISIBLE);chip.badge.setVisibility(icon==null?VISIBLE:GONE);
+            }
             String label=title+(tab==active?" · 현재 탭":""), closeLabel=title+" 탭 닫기";
             if(!TextUtils.equals(label,chip.label.getContentDescription()))chip.label.setContentDescription(label);
             if(!TextUtils.equals(closeLabel,chip.close.getContentDescription()))chip.close.setContentDescription(closeLabel);
