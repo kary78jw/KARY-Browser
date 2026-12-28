@@ -15,6 +15,12 @@ final class BrowserRulesTest {
   if (!BrowserRules.displayAddress("https://example.com@evil.test/path").equals("https://example.com@evil.test/path")) throw new AssertionError("userinfo unchanged");
   if (!BrowserRules.displayAddress("moz-extension://abc/options.html").equals("moz-extension://abc/options.html")) throw new AssertionError("internal address");
   if (!BrowserRules.displayAddress("").isEmpty()) throw new AssertionError("blank address");
-  System.out.println("BrowserRules: 14 assertions passed");
+  if (!BrowserRules.siteName("https://m.naver.com/news/123","기사 제목").equals("네이버")) throw new AssertionError("site name");
+  if (!BrowserRules.siteName("https://www.example.com/x","https://www.example.com/x").equals("Example")) throw new AssertionError("URL fallback");
+  if (!BrowserRules.siteName("https://example.com/","My Site").equals("My Site")) throw new AssertionError("page label");
+  if (!BrowserRules.siteName("https://m.youtube.com/watch?v=123","video title").equals("유튜브")) throw new AssertionError("YouTube site");
+  if (!BrowserRules.articleTitle("원본 글 제목","네이버","https://m.naver.com/news/123").equals("원본 글 제목")) throw new AssertionError("article title");
+  if (!BrowserRules.articleTitle("","https://www.example.com/x","https://www.example.com/x").equals("Example")) throw new AssertionError("saved title fallback");
+  System.out.println("BrowserRules: 20 assertions passed");
  }
 }

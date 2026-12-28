@@ -83,7 +83,7 @@ final class OfflinePages {
             try{
                 io.execute(()->{
                     try(InputStream in=new ByteArrayInputStream(result.html.getBytes(StandardCharsets.UTF_8))){
-                        OfflineArchive.Entry e=archive.saveHtml(in,title,url,System.currentTimeMillis(),result.missing);
+                        OfflineArchive.Entry e=archive.saveHtml(in,BrowserRules.articleTitle(result.title,title,url),url,System.currentTimeMillis(),result.missing);
                         ui(()->{busy=false;toast(e.missing==0?"원본 HTML 오프라인 저장 완료":"HTML 저장 완료 · 일부 외부 리소스는 제외되었습니다.");refreshList();});
                     }catch(Exception ex){ui(()->{busy=false;toast("페이지 저장 실패: "+errorMessage(ex));});}
                 });

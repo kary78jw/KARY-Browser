@@ -21,7 +21,7 @@
           for(let i=0,n=0;i<result.html.length;i+=CHUNK,n++){
             p.postMessage({type:"chunk",id:msg.id,index:n,data:result.html.slice(i,i+CHUNK)});
           }
-          p.postMessage({type:"done",id:msg.id,url:location.href,missing:result.missing});
+          p.postMessage({type:"done",id:msg.id,url:location.href,missing:result.missing,title:result.title});
         } catch(e) { try{p.postMessage({type:"error",id:msg.id});}catch(_){} }
         finally {working=false;}
       });
@@ -30,6 +30,9 @@
   connect();
   window.addEventListener("pageshow",connect);
   async function capture(){
+    const headline = document.querySelector('article h1, [itemprop="headline"], main h1');
+    const ogTitle = document.querySelector('meta[property="og:title"], meta[name="twitter:title"]');
+    const title = [headline?.textContent, ogTitle?.content, document.querySelector("h1")?.textContent, document.title].map(v=>(v||"").replace(/\s+/g," ").trim()).find(Boolean)?.slice(0,300)||"";
     const baseURL = document.baseURI, original = document.documentElement, cloned = original.cloneNode(true);
     let missing=0, raw=0, fetched=0, active=0, waiters=[];
     const cache = new Map(), deadline = Date.now()+42000;
@@ -141,6 +144,6 @@
     head.prepend(csp);head.prepend(charset);
     const html="<!DOCTYPE html>\n"+cloned.outerHTML;
     if(html.length>MAX_CHARS)throw new Error("snapshot too large");
-    return {html,missing};
+    return {html,missing,title};
   }
 })();

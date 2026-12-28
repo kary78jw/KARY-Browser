@@ -20,7 +20,10 @@ public class TabSessionBindingTest {
         tabs.add(b);
         check(!TabSessionBinding.isLive(false,false,tabs,a));
         check(TabSessionBinding.isLive(false,false,tabs,b));
-        System.out.println("Tab session binding: 12 checks passed");
+        check(!TabSessionBinding.shouldResume(true,"https://example.com/"));
+        check(!TabSessionBinding.shouldResume(false,null));
+        check(TabSessionBinding.shouldResume(false,"https://example.com/"));
+        System.out.println("Tab session binding: 15 checks passed");
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }

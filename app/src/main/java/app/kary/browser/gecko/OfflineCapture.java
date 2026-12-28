@@ -14,8 +14,8 @@ final class OfflineCapture {
     static final String ID="offline-capture@kary.browser", APP="kary_offline";
     static final int MAX_CHARS=16*1024*1024;
     static final class Result {
-        final String html;final int missing;
-        Result(String html,int missing){this.html=html;this.missing=missing;}
+        final String html,title;final int missing;
+        Result(String html,int missing,String title){this.html=html;this.missing=missing;this.title=title;}
     }
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final IdentityHashMap<GeckoSession,WebExtension.Port> ports=new IdentityHashMap<>();
@@ -70,7 +70,7 @@ final class OfflineCapture {
         }else if("done".equals(type)){
             if(!p.url.equals(j.optString("url"))||p.html.length()==0){fail(p,"저장 중 페이지가 변경되었습니다.");return;}
             int missing=Math.max(0,j.optInt("missing",0));pending=null;handler.removeCallbacksAndMessages(null);
-            p.success.accept(new Result(p.html.toString(),missing));
+            p.success.accept(new Result(p.html.toString(),missing,j.optString("title","")));
         }else if("error".equals(type))fail(p,"현재 페이지 원본을 저장할 수 없습니다. 다시 시도해 주세요.");
     }
     private void fail(Pending p,String message){if(pending!=p)return;pending=null;handler.removeCallbacksAndMessages(null);if(!closed)p.error.accept(message);}

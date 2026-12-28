@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "KARY Offline Page Capture",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Save the currently selected page locally only on the user's request.",
   "browser_specific_settings": {"gecko":{"id":"offline-capture@kary.browser"}},
   "permissions": ["nativeMessaging","nativeMessagingFromContent","geckoViewAddons","http://*/*","https://*/*"],

@@ -59,6 +59,27 @@ final class BrowserRules {
    return (secure?"":"http://")+host+(port>=0?":"+port:"");
   }catch(Exception e){return value;}
  }
+ // Site labels are display-only; stored URLs stay intact.
+ static String siteName(String url,String title){
+  String host="";
+  try{String h=new URI(url).getHost();if(h!=null)host=h.toLowerCase(Locale.ROOT);}catch(Exception ignored){}
+  String[] domains={"naver.com","youtube.com","youtu.be","ppomppu.co.kr","google.com","google.co.kr","daum.net","kakao.com","kakao.co.kr","coupang.com","instagram.com","facebook.com","github.com","namu.wiki","tistory.com","reddit.com","x.com","twitter.com"};
+  String[] names={"네이버","유튜브","유튜브","뽐뿌","Google","Google","다음","카카오","카카오","쿠팡","Instagram","Facebook","GitHub","나무위키","티스토리","Reddit","X","X"};
+  for(int i=0;i<domains.length;i++)if(host.equals(domains[i])||host.endsWith("."+domains[i]))return names[i];
+  String clean=title==null?"":title.trim();
+  if(!clean.isEmpty()&&!clean.equalsIgnoreCase(url)&&!clean.equalsIgnoreCase(host)&&!clean.equalsIgnoreCase(displayAddress(url))&&!clean.matches("(?is)^[a-z][a-z0-9+.-]*://.*"))return clean;
+  if(host.isEmpty()||host.matches("[0-9.]+")||host.contains(":"))return "웹사이트";
+  String[] labels=host.split("\\.");
+  int i=labels.length-2;if(i>0&&labels[labels.length-1].length()==2&&(labels[i].equals("co")||labels[i].equals("com")||labels[i].equals("org")||labels[i].equals("net")))i--;
+  String label=java.net.IDN.toUnicode(labels[Math.max(0,i)]);
+  return label.isEmpty()?"웹사이트":label.substring(0,1).toUpperCase(Locale.ROOT)+label.substring(1);
+ }
+ static String articleTitle(String captured,String fallback,String url){
+  for(String v:new String[]{captured,fallback}){
+   String t=v==null?"":v.trim();if(!t.isEmpty()&&!t.equalsIgnoreCase(url)&&!t.equalsIgnoreCase(displayAddress(url))&&!t.matches("(?is)^[a-z][a-z0-9+.-]*://.*"))return t.length()>300?t.substring(0,300):t;
+  }
+  return siteName(url,"");
+ }
  static String destination(String raw){
   String s=raw==null?"":raw.trim();
   if(s.isEmpty())return "";
