@@ -19,7 +19,7 @@ import java.lang.ref.WeakReference;
 
 public class MainActivity extends Activity {
     private static GeckoRuntime runtime;
-    private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff142326,MUTED=0xff637478,MINT=0xff65ddc5,MINT_INK=0xff17483f;
+    private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff3a3a3a,MUTED=0xff686868,MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private static final String DEFAULT_HOME_URL="https://m.naver.com/";
     private String homeUrl=DEFAULT_HOME_URL;
     private static final int CHZZK_EXT=2;

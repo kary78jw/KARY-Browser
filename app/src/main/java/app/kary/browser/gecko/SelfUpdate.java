@@ -32,7 +32,7 @@ import javax.net.ssl.HttpsURLConnection;
 final class SelfUpdate {
     private static final int REQUEST_PICK=4101, REQUEST_PERMISSION=4102, REQUEST_INSTALL=4103;
     private static final long CHECK_INTERVAL=24L*60*60*1000;
-    private static final int INK=0xff142326, MINT=0xff65ddc5, DARK_MINT=0xff17483f, SECONDARY=0xff637478;
+    private static final int INK=0xff3a3a3a, MINT=0xff65ddc5, DARK_MINT=0xff17483f, SECONDARY=0xff686868;
     private final Activity host;
     private final SharedPreferences prefs;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();

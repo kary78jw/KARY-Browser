@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** App-private original HTML snapshots and read-only legacy PDF viewer. */
 final class OfflinePages {
-    private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff142326,MUTED=0xff637478;
+    private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff3a3a3a,MUTED=0xff686868;
     private static final int MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private final Activity host;
     private final OfflineArchive archive;
