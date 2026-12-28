@@ -199,7 +199,7 @@ final class OfflinePages {
         WebView web=new WebView(host);WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(false);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
-        settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);
+        settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return true;}
             @Override public boolean shouldOverrideUrlLoading(WebView view,String url){return true;}
@@ -210,7 +210,7 @@ final class OfflinePages {
         });
         body.addView(web,new FrameLayout.LayoutParams(-1,-1));
         TextView status=text("저장본을 여는 중…",15,MUTED);status.setGravity(Gravity.CENTER);body.addView(status,new FrameLayout.LayoutParams(-1,-1));
-        d.setOnDismissListener(v->{web.stopLoading();body.removeView(web);web.destroy();if(reading==d)reading=null;});
+        d.setOnDismissListener(v->{web.stopLoading();web.clearHistory();body.removeView(web);web.destroy();if(reading==d)reading=null;});
         showFull(d);
         io.execute(()->{
             try{
@@ -287,6 +287,28 @@ final class OfflinePages {
                 ui(()->{if(done||req.canceled){b.recycle();return;}cache.put(req.key,b);req.view.setImageBitmap(b);req.hint.setVisibility(View.GONE);});
             }catch(Exception|OutOfMemoryError e){ui(()->{if(!done&&!req.canceled)req.hint.setText("이 페이지를 표시할 수 없습니다.");});}
         }
+    }
+    // The offline HTML viewer has a separate Android WebView profile.
+    // Keep explicitly saved archive files, but remove its browsing/storage data.
+    @SuppressWarnings("deprecation")
+    void clearViewerData(Runnable success,Runnable failure){
+        if(closed){failure.run();return;}
+        suppressReturn=true;
+        try{
+            if(reading!=null)reading.dismiss();else if(reader!=null)reader.close();
+            if(listing!=null)listing.dismiss();
+            WebView web=new WebView(host);
+            try{web.clearCache(true);web.clearHistory();web.clearFormData();}
+            finally{web.destroy();}
+            WebStorage.getInstance().deleteAllData();
+            WebViewDatabase db=WebViewDatabase.getInstance(host);
+            db.clearFormData();db.clearHttpAuthUsernamePassword();db.clearUsernamePassword();
+            CookieManager cookies=CookieManager.getInstance();
+            cookies.removeAllCookies(removed->{
+                try{cookies.flush();}catch(RuntimeException e){failure.run();return;}
+                success.run();
+            });
+        }catch(RuntimeException e){failure.run();}
     }
     void close(){
         closed=true;generation++;handler.removeCallbacksAndMessages(null);
