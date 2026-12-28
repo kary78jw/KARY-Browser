@@ -468,6 +468,9 @@ public class MainActivity extends Activity {
         }},3500);
       }catch(RuntimeException e){t.dnsAttempt.cancel(ticket);if(t==active)toast("보안 DNS 전환 실패");}
     }
+    // The pinned Gecko engine exposes effective pref readback as an experimental API.
+    // Opt in only here; failed/unavailable readback cancels or bounds the retry.
+    @androidx.annotation.OptIn(markerClass=org.mozilla.geckoview.ExperimentalGeckoViewApi.class)
     private void waitForDnsPreference(Tab t,long ticket,long revision,String url,SecureDnsPolicy.Provider alternate,int check){
       if(!validDnsRetry(t,ticket,revision))return;
       if(dnsPolicy.active!=alternate){t.dnsAttempt.cancel(ticket);return;}
