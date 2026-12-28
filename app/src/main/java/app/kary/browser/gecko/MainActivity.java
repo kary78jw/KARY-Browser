@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private float dragX,dragY;
     private final Runnable tabDragScrollTick=this::scrollTabDrag;
     private SharedPreferences prefs;
+    private SecureDnsPolicy dnsPolicy;
     private SelfUpdate updater;
     private OfflinePages offlinePages;
     private final OfflineCapture offlineCapture=new OfflineCapture();
@@ -66,6 +67,7 @@ public class MainActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private class Tab {
       GeckoSession session=new GeckoSession();
+      final SecureDnsPolicy.Attempt dnsAttempt=new SecureDnsPolicy.Attempt();
       String url="",title="새 탭",mediaTitle="",pendingUrl=null;
       boolean home=true,back=false,forward=false,playing=false,desktop=false,deferred=false;
       int progress=0; MediaSession media; Bitmap thumbnail; String thumbnailUrl=""; int previewGeneration=0;
@@ -75,7 +77,14 @@ public class MainActivity extends Activity {
       prefs=getSharedPreferences("browser",MODE_PRIVATE);
       desired[0]=prefs.getBoolean("adblock",true);desired[1]=prefs.getBoolean("background",true);
       history=read("history");bookmarks=read("bookmarks");shortcuts=read("home_shortcuts");String configured=shortcutUrl(prefs.getString("home_url",DEFAULT_HOME_URL));homeUrl=configured.isEmpty()?DEFAULT_HOME_URL:configured;
-      if(runtime==null)runtime=GeckoRuntime.create(getApplicationContext(),(GeckoRuntimeSettings)new GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).build());
+      dnsPolicy=new SecureDnsPolicy(prefs.getBoolean("secure_dns",true),prefs.getBoolean("dns_auto_retry",true),
+        SecureDnsPolicy.Provider.parse(prefs.getString("dns_provider","CLOUDFLARE")));
+      if(runtime==null){
+        GeckoRuntimeSettings initial=(GeckoRuntimeSettings)new GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false)
+          .trustedRecursiveResolverMode(dnsMode()).trustedRecursiveResolverUri(dnsPolicy.active.endpoint).build();
+        initial.setDohAutoselectEnabled(false);
+        runtime=GeckoRuntime.create(getApplicationContext(),initial);
+      }else applyDnsRuntime();
       boolean resumeReset=prefs.getBoolean(RESET_PENDING,false);
       buildUI();if(!resumeReset)restoreTabs();setupExtensions();setupOfflineCapture();updater=new SelfUpdate(this);offlinePages=new OfflinePages(this,this::openSavedOnline,offlineCapture);
       if(resumeReset){clearBrowsingData();return;}
@@ -162,7 +171,7 @@ public class MainActivity extends Activity {
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refresh.setContentDescription("새로고침");
       field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
-      refresh.setOnClickListener(v->{if(active!=null&&!active.home){if(active.deferred)openDeferred(active);else if(active.session.isOpen())active.session.reload();}});
+      refresh.setOnClickListener(v->{if(active!=null&&!active.home){if(active.deferred)openDeferred(active);else if(active.session.isOpen()){active.dnsAttempt.begin(active.url,dnsPolicy.active,false);active.session.reload();}}});
       shield=new ShieldControl();shield.setContentDescription("북마크");
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
@@ -170,7 +179,7 @@ public class MainActivity extends Activity {
       content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
       gecko=new GeckoView(this);gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
-      back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward)active.session.goForward();});
+      back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
       navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});navButton("menu","메뉴",()->menu());
     }
     private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);root.requestApplyInsets();}
@@ -247,14 +256,26 @@ public class MainActivity extends Activity {
       }catch(RuntimeException err){extensionApplyFailed(i,e);}
     }
     private boolean liveTab(Tab t){return TabSessionBinding.isLive(closing,clearingBrowsingData,tabs,t);}
-    private void resumePending(){if(extBusy[0]||extBusy[1]||captureBusy||closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;for(Tab t:new ArrayList<>(tabs)){if(!TabSessionBinding.shouldResume(t.deferred,t.pendingUrl))continue;String u=t.pendingUrl;t.pendingUrl=null;if(t==active)go(u);else if(t.session.isOpen()){t.home=false;t.url=u;t.title=u;t.progress=1;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;t.session.loadUri(u);}}}
+    private void resumePending(){if(extBusy[0]||extBusy[1]||captureBusy||closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;for(Tab t:new ArrayList<>(tabs)){if(!TabSessionBinding.shouldResume(t.deferred,t.pendingUrl))continue;String u=t.pendingUrl;t.pendingUrl=null;if(t==active)go(u);else if(t.session.isOpen()){t.home=false;t.url=u;t.title=u;t.progress=1;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;t.dnsAttempt.begin(u,dnsPolicy.active,true);t.session.loadUri(u);}}}
     private Tab createTab(boolean open,boolean select){
       Tab t=new Tab();tabs.add(t);
       t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
         @Override public void onLocationChange(GeckoSession s,String url,List<GeckoSession.PermissionDelegate.ContentPermission> p,Boolean gesture){if(liveTab(t)&&url!=null&&!(t.pendingUrl!=null&&"about:blank".equals(url))){if(!url.equals(t.url)){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.url=url;if(!t.home){t.title=url;sync();persistTabs();}}}
         @Override public void onCanGoBack(GeckoSession s,boolean value){if(!liveTab(t))return;t.back=value;sync();}
         @Override public void onCanGoForward(GeckoSession s,boolean value){if(!liveTab(t))return;t.forward=value;sync();}
-        @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){String u=r.uri;if(liveTab(t)&&(BrowserRules.webUrl(u)||u.startsWith("about:")||u.startsWith("moz-extension:")||u.startsWith("data:")||u.startsWith("blob:")))return null;return GeckoResult.fromValue(AllowOrDeny.DENY);}
+        @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){
+          String u=r.uri;
+          if(liveTab(t)&&u!=null&&(BrowserRules.webUrl(u)||u.startsWith("about:")||u.startsWith("moz-extension:")||u.startsWith("data:")||u.startsWith("blob:"))){
+            if(BrowserRules.webUrl(u)&&r.target!=GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)
+              t.dnsAttempt.requested(u,dnsPolicy.active,r.isRedirect,r.isDirectNavigation,r.hasUserGesture);
+            return null;
+          }
+          return GeckoResult.fromValue(AllowOrDeny.DENY);
+        }
+        @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError error){
+          handleDnsFailure(t,s,uri,error);
+          return null; // Keep Gecko's normal failure/security policy; never add certificate exceptions.
+        }
         @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){if(!liveTab(t)||tabs.size()>=12||!BrowserRules.webUrl(url))return null;Tab child=createTab(false,false);child.home=false;child.url=url;handler.post(()->select(child));return GeckoResult.fromValue(child.session);}
       });
       t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
@@ -263,9 +284,9 @@ public class MainActivity extends Activity {
         @Override public void onCrash(GeckoSession s){if(!liveTab(t))return;toast("페이지 엔진이 종료되었습니다. 새 탭에서 다시 열어 주세요.");handler.post(()->closeTab(t));}
       });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
-        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active)displayGeneration++;t.progress=1;if(u!=null)t.url=u;sync();}
+        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active)displayGeneration++;t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t))return;t.progress=p;sync();}
-        @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
+        @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;if(success)t.dnsAttempt.complete();if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
       });
       t.session.setMediaSessionDelegate(new MediaSession.Delegate(){
         @Override public void onActivated(GeckoSession s,MediaSession m){if(liveTab(t))t.media=m;}
@@ -281,6 +302,78 @@ public class MainActivity extends Activity {
       if(select&&open){t.home=false;t.url=homeUrl;t.title=shortcutName(homeUrl);t.progress=1;select(t);if(extBusy[0]||extBusy[1]||captureBusy)t.pendingUrl=homeUrl;else go(homeUrl);}
       else if(select)select(t);else sync();persistTabs();return t;
     }
+    private int dnsMode(){return dnsPolicy.enabled?GeckoRuntimeSettings.TRR_MODE_FIRST:GeckoRuntimeSettings.TRR_MODE_DISABLED;}
+    private void applyDnsRuntime(){
+      runtime.getSettings().setDohAutoselectEnabled(false)
+        .setTrustedRecursiveResolverUri(dnsPolicy.active.endpoint).setTrustedRecursiveResolverMode(dnsMode());
+    }
+    private void saveDnsSettings(boolean enabled,boolean automatic,SecureDnsPolicy.Provider provider){
+      dnsPolicy.configure(enabled,automatic,provider);
+      for(Tab t:tabs)t.dnsAttempt.cancel(t.dnsAttempt.token);
+      prefs.edit().putBoolean("secure_dns",enabled).putBoolean("dns_auto_retry",automatic)
+        .putString("dns_provider",provider.name()).apply();
+      applyDnsRuntime(); // No existing tab is navigated or reloaded.
+    }
+    private void handleDnsFailure(Tab t,GeckoSession session,String url,WebRequestError error){
+      if(!liveTab(t)||t.session!=session||!session.isOpen()||t.home||t.deferred||t.pendingUrl!=null
+        ||!dnsPolicy.enabled||!dnsPolicy.automatic||error==null||error.certificate!=null)return;
+      boolean dnsError=error.code==WebRequestError.ERROR_UNKNOWN_HOST;
+      boolean connectionError=error.code==WebRequestError.ERROR_CONNECTION_REFUSED||error.code==WebRequestError.ERROR_NET_TIMEOUT
+        ||error.code==WebRequestError.ERROR_NET_RESET||error.code==WebRequestError.ERROR_NET_INTERRUPT;
+      if(!dnsError&&!connectionError)return;
+      SecureDnsPolicy.Attempt a=t.dnsAttempt;
+      if(!a.reserve(url,dnsPolicy.active,dnsError,connectionError)){
+        if(a.dispatched&&SecureDnsPolicy.sameUri(a.uri,url)&&t==active)toast("보안 DNS 재시도 후에도 연결할 수 없습니다.");
+        return;
+      }
+      long ticket=a.token,revision=dnsPolicy.revision;
+      // Let Gecko finish the failed load before issuing a fresh GET, and never replay a form body.
+      handler.postDelayed(()->prepareDnsRetry(t,ticket,revision,url),300);
+    }
+    private boolean validDnsRetry(Tab t,long ticket,long revision){
+      return liveTab(t)&&t.session.isOpen()&&!t.home&&!t.deferred&&t.pendingUrl==null
+        &&dnsPolicy.enabled&&dnsPolicy.automatic&&dnsPolicy.revision==revision&&t.dnsAttempt.pending(ticket);
+    }
+    private void prepareDnsRetry(Tab t,long ticket,long revision,String url){
+      if(!validDnsRetry(t,ticket,revision))return;
+      SecureDnsPolicy.Provider alternate=dnsPolicy.retryProvider(t.dnsAttempt.provider);
+      if(alternate==null){t.dnsAttempt.cancel(ticket);return;}
+      try{
+        if(dnsPolicy.active!=alternate){dnsPolicy.active=alternate;applyDnsRuntime();}
+        // Confirm the engine's actual resolver preference before retrying, not just the Java field.
+        waitForDnsPreference(t,ticket,revision,url,alternate,0);
+        handler.postDelayed(()->{if(validDnsRetry(t,ticket,revision)){
+          t.dnsAttempt.cancel(ticket);if(t==active)toast("보안 DNS 전환을 확인하지 못했습니다.");
+        }},3500);
+      }catch(RuntimeException e){t.dnsAttempt.cancel(ticket);if(t==active)toast("보안 DNS 전환 실패");}
+    }
+    private void waitForDnsPreference(Tab t,long ticket,long revision,String url,SecureDnsPolicy.Provider alternate,int check){
+      if(!validDnsRetry(t,ticket,revision))return;
+      if(dnsPolicy.active!=alternate){t.dnsAttempt.cancel(ticket);return;}
+      try{
+        GeckoPreferenceController.getGeckoPrefs(Arrays.asList("network.trr.uri","network.trr.mode")).accept(values->runOnUiThread(()->{
+          if(!validDnsRetry(t,ticket,revision))return;
+          if(dnsPolicy.active!=alternate){t.dnsAttempt.cancel(ticket);return;}
+          boolean uriOk=false,modeOk=false;
+          if(values!=null)for(GeckoPreferenceController.GeckoPreference<?> pref:values){
+            if("network.trr.uri".equals(pref.pref))uriOk=alternate.endpoint.equals(pref.getValue());
+            if("network.trr.mode".equals(pref.pref))modeOk=Integer.valueOf(dnsMode()).equals(pref.getValue());
+          }
+          if(!uriOk||!modeOk){scheduleDnsPrefCheck(t,ticket,revision,url,alternate,check);return;}
+          t.dnsAttempt.dispatch(ticket,alternate);
+          if(t==active)toast(alternate.label+" 보안 DNS로 다시 연결합니다.");
+          try{
+            t.progress=1;sync();
+            t.session.load(new GeckoSession.Loader().uri(url).flags(GeckoSession.LOAD_FLAGS_BYPASS_CACHE));
+          }catch(RuntimeException e){t.progress=100;sync();if(t==active)toast("보안 DNS 재시도 실패");}
+        }),err->runOnUiThread(()->scheduleDnsPrefCheck(t,ticket,revision,url,alternate,check)));
+      }catch(RuntimeException e){scheduleDnsPrefCheck(t,ticket,revision,url,alternate,check);}
+    }
+    private void scheduleDnsPrefCheck(Tab t,long ticket,long revision,String url,SecureDnsPolicy.Provider alternate,int check){
+      if(!validDnsRetry(t,ticket,revision))return;
+      if(check>=4){t.dnsAttempt.cancel(ticket);if(t==active)toast("보안 DNS 전환을 확인하지 못했습니다.");return;}
+      handler.postDelayed(()->waitForDnsPreference(t,ticket,revision,url,alternate,check+1),350);
+    }
     private String mediaLabel(Tab t){return t.mediaTitle==null||t.mediaTitle.isEmpty()?t.title:t.mediaTitle;}
     private void applyDesktopMode(Tab t){
       GeckoSessionSettings s=t.session.getSettings();
@@ -290,7 +383,7 @@ public class MainActivity extends Activity {
     private void toggleDesktopMode(){
       Tab t=active;if(t==null||!liveTab(t))return;
       t.desktop=!t.desktop;applyDesktopMode(t);persistTabs();
-      if(!t.home&&t.pendingUrl==null&&BrowserRules.webUrl(t.url)&&t.session.isOpen())t.session.reload();
+      if(!t.home&&t.pendingUrl==null&&BrowserRules.webUrl(t.url)&&t.session.isOpen()){t.dnsAttempt.begin(t.url,dnsPolicy.active,false);t.session.reload();}
       toast(t.desktop?"데스크탑 모드 켜짐":"모바일 모드 켜짐");
     }
     private void createBlankTab(){Tab t=createTab(true,false);select(t);}
@@ -496,7 +589,7 @@ public class MainActivity extends Activity {
     private void go(String url){if(!BrowserRules.webUrl(url)||active==null||!liveTab(active)||prefs.getBoolean(RESET_PENDING,false))return;Tab t=active;
       if(t.deferred){t.deferred=false;t.home=false;t.url=url;t.title=BrowserRules.siteName(url,t.title);t.pendingUrl=url;t.progress=1;if(!t.session.isOpen())t.session.open(runtime);select(t);}
       if(extBusy[0]||extBusy[1]||captureBusy){t.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}
-      hideKey();t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;select(t);t.session.loadUri(url);sync();persistTabs();}
+      hideKey();t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;t.dnsAttempt.begin(url,dnsPolicy.active,true);select(t);t.session.loadUri(url);sync();persistTabs();}
     private boolean isHomePage(Tab t){
       if(t==null||t.home)return true;
       try{Uri u=Uri.parse(t.url),h=Uri.parse(homeUrl);String actual=u.getHost(),expected=h.getHost();
@@ -507,7 +600,7 @@ public class MainActivity extends Activity {
       }catch(Exception e){return false;}
     }
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||!isHomePage(active))go(homeUrl);}
-    private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
+    private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
     private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);top.setVisibility(full?View.GONE:View.VISIBLE);bottom.setVisibility(full?View.GONE:View.VISIBLE);progress.setVisibility(full?View.GONE:View.VISIBLE);bars(full);}
     private void presentAddress(boolean editing){
       if(address==null)return;
@@ -955,6 +1048,31 @@ public class MainActivity extends Activity {
       sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{MINT,0xffaebabb}));
       sw.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0xffc3f3e8,0xffdfe5e5}));
     }
+    private void addSecureDnsSetting(LinearLayout list){
+      LinearLayout section=column();section.setPadding(dp(12),dp(2),dp(12),dp(4));list.addView(section,new LinearLayout.LayoutParams(-1,-2));
+      Switch enabled=new Switch(this);enabled.setText("보안 DNS (DoH)");enabled.setTextColor(INK);enabled.setTextSize(15);tintSettingSwitch(enabled);
+      enabled.setChecked(dnsPolicy.enabled);section.addView(enabled,new LinearLayout.LayoutParams(-1,dp(52)));
+      LinearLayout options=row();section.addView(options,new LinearLayout.LayoutParams(-1,dp(48)));
+      TextView label=sheetText("기본 DNS 서버",14,INK);options.addView(label,new LinearLayout.LayoutParams(0,-1,1));
+      Spinner servers=new Spinner(this);servers.setContentDescription("보안 DNS 서버");
+      String[] names={"Cloudflare","Google"};
+      ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
+      adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);servers.setAdapter(adapter);
+      servers.setSelection(dnsPolicy.preferred==SecureDnsPolicy.Provider.GOOGLE?1:0);options.addView(servers,new LinearLayout.LayoutParams(dp(152),-1));
+      Switch automatic=new Switch(this);automatic.setText("접속 실패 시 자동 재시도");automatic.setTextColor(INK);automatic.setTextSize(15);tintSettingSwitch(automatic);
+      automatic.setChecked(dnsPolicy.automatic);section.addView(automatic,new LinearLayout.LayoutParams(-1,dp(52)));
+      Runnable refresh=()->{boolean on=enabled.isChecked();servers.setEnabled(on);automatic.setEnabled(on);label.setAlpha(on?1f:.45f);};
+      refresh.run();
+      enabled.setOnCheckedChangeListener((v,checked)->{saveDnsSettings(checked,automatic.isChecked(),dnsPolicy.preferred);refresh.run();});
+      automatic.setOnCheckedChangeListener((v,checked)->saveDnsSettings(enabled.isChecked(),checked,dnsPolicy.preferred));
+      servers.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+        @Override public void onItemSelected(AdapterView<?> parent,View v,int position,long id){
+          SecureDnsPolicy.Provider p=position==1?SecureDnsPolicy.Provider.GOOGLE:SecureDnsPolicy.Provider.CLOUDFLARE;
+          if(p!=dnsPolicy.preferred)saveDnsSettings(enabled.isChecked(),automatic.isChecked(),p);
+        }
+        @Override public void onNothingSelected(AdapterView<?> parent){}
+      });
+    }
     private void settings(){
       LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생"};
       list.setFocusableInTouchMode(true);addHomepageSetting(list);list.requestFocus();
@@ -965,6 +1083,7 @@ public class MainActivity extends Activity {
         switches[i]=sw;refreshSettingSwitch(i);sw.setOnCheckedChangeListener((button,checked)->requestExtensionSetting(n,checked));
         list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
       }
+      addSecureDnsSetting(list);
       LinearLayout.LayoutParams update=new LinearLayout.LayoutParams(-1,dp(52));update.topMargin=dp(8);
       list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),update);
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});

@@ -143,5 +143,9 @@ Compiled Java against the exact Mozilla GeckoView 162.0.20261218144139 AAR and A
 
 Delivery verification: compiled against Android 37.2 and the exact GeckoView AAR, verified DEX, versionCode 12, alignment, original signing certificate, engine and bundled assets, and all 71 host assertions/tests. Full Gradle build and Galaxy runtime tests remain unverified.
 
-## Initial GitHub repository asset transfer
-The first repository import uses `release/initial-binary-assets.zip` for the original binary resources. Run `python3 tools/restore_initial_assets.py` before local builds; the release workflow restores and validates these assets automatically. The successful first build commits the expanded resources and removes the transfer archive. No signing key is included.
+
+## 개발 브랜치 — 보안 DNS 및 자동 재시도
+- 설정에서 보안 DNS(DoH), 기본 서버(Cloudflare / Google), 접속 실패 시 자동 재시도를 개별 조절합니다. 기본값은 보안 DNS와 자동 재시도 켜짐, Cloudflare입니다. 변경은 즉시 Gecko 런타임에 적용되며 앱의 일반 URL 탐색 외 휴대전화 전체 DNS 설정을 변경하지 않습니다.
+- DoH 우선 모드(TRR-first)를 사용하므로 보안 DNS 서버를 사용할 수 없으면 Gecko가 시스템 DNS로 연결할 수 있습니다. DNS 조회 실패 또는 앱에서 시작한 GET의 일부 연결 실패에는 다른 DoH 서버를 적용하고 엔진 설정을 확인한 다음 실패한 탭만 한 번 새 GET으로 다시 연결합니다. 선호 서버는 저장되며, 자동으로 전환된 서버는 앱을 다시 시작하거나 설정을 바꿀 때까지 현재 런타임에서 사용합니다.
+- 기존 탭의 정상 페이지를 자동 새로고침하지 않습니다. 페이지 요청의 폼 본문을 재전송하지 않고, 인증서 오류·위험 사이트 경고·오프라인 오류에는 자동 DNS 재시도를 적용하지 않습니다. DNS 변경은 IP/지역 제한, 서버 장애, 인증 또는 모든 종류의 접속 제한을 해결하지 못합니다.
+- 호스트 단위 정책 테스트: `SecureDnsPolicyTest`. 실제 기기에서는 DNS 조회 실패, 자동 전환, 연속 실패(최대 한 번), 설정 끄기, 탐색 취소 및 정상 탭 유지 여부를 별도로 확인해야 합니다.
