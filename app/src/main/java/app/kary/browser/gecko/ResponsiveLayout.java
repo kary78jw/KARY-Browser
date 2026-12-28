@@ -46,6 +46,12 @@ final class ResponsiveLayout {
     int stripTabWidth(int count){
         return expanded?clamp((width-72)/Math.max(1,count)-6,144,248):0;
     }
+    // Measured pixels, after layout. Move only as far as the hidden edge requires.
+    static int selectedTabScrollX(int x,int viewport,int left,int right){
+        if(viewport<=0)return x;
+        if(left<x)return left;
+        return Math.max(x,right-viewport);
+    }
     int readableWidth(int cap){
         return expanded?Math.min(cap,width-32):-1;
     }

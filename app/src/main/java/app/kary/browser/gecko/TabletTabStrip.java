@@ -43,6 +43,7 @@ final class TabletTabStrip<T> extends LinearLayout {
     private Object dragToken;
     private float dragX;
     private int chipWidth=-1;
+    private ResponsiveLayout lastLayout;
     private long scrollRevision;
     private final Runnable dragTick=this::scrollDrag;
 
@@ -106,10 +107,13 @@ final class TabletTabStrip<T> extends LinearLayout {
         }
         boolean wasHidden=getVisibility()!=VISIBLE;
         if(wasHidden)setVisibility(VISIBLE);
+        // The viewport can shrink while every tab stays at the 144dp minimum.
+        boolean resized=!layout.sameWindow(lastLayout);
+        lastLayout=layout;
         int width=layout.stripTabWidth(tabs.size());
         boolean rebuild=chipWidth!=width||!order.equals(tabs);
         boolean selectionChanged=selected!=active;
-        if(rebuild&&dragged!=null)cancelDrag();
+        if((rebuild||resized)&&dragged!=null)cancelDrag();
         T previous=selected;selected=active;
         int oldScroll=rebuild?scroller.getScrollX():-1;
         if(rebuild){
@@ -136,7 +140,7 @@ final class TabletTabStrip<T> extends LinearLayout {
             if(!TextUtils.equals(closeLabel,chip.close.getContentDescription()))chip.close.setContentDescription(closeLabel);
         }
         plus.setAlpha(tabs.size()<12?1f:.50f);
-        if(rebuild||wasHidden||selectionChanged)scrollToSelected(oldScroll);
+        if(rebuild||wasHidden||selectionChanged||resized)scrollToSelected(oldScroll);
     }
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -168,10 +172,10 @@ final class TabletTabStrip<T> extends LinearLayout {
                 if(revision!=scrollRevision||getVisibility()!=VISIBLE||selected!=tab||dragged!=null)return true;
                 if(restoreX>=0)scroller.scrollTo(restoreX,0);
                 Chip chip=chips.get(tab);if(chip==null)return true;
-                int left=chip.container.getLeft(),right=chip.container.getRight(),x=scroller.getScrollX();
-                int width=scroller.getWidth();
-                if(left<x)scroller.scrollTo(left,0);
-                else if(right>x+width)scroller.scrollTo(Math.max(0,right-width),0);
+                int x=scroller.getScrollX();
+                int target=ResponsiveLayout.selectedTabScrollX(x,scroller.getWidth(),
+                        chip.container.getLeft(),chip.container.getRight());
+                if(target!=x)scroller.scrollTo(target,0);
                 return true;
             }
         });

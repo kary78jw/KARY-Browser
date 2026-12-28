@@ -60,7 +60,32 @@ final class ResponsiveLayoutTest {
             check(l.addressWidth+5*l.toolbarControlWidth+2*l.toolbarPadding==w);
             check(l.addressWidth>=340&&l.bottomBarHeight==0);
         }
+        checkTabResize();
         System.out.println("Responsive layout: "+checks+" checks passed");
+    }
+    private static void checkTabResize(){
+        ResponsiveLayout landscape=new ResponsiveLayout(1280,800);
+        ResponsiveLayout portrait=new ResponsiveLayout(800,1280);
+        check(!portrait.sameWindow(landscape));
+        check(landscape.stripTabWidth(12)==portrait.stripTabWidth(12));
+        check(ResponsiveLayout.selectedTabScrollX(0,1210,1050,1194)==0);
+        check(ResponsiveLayout.selectedTabScrollX(0,730,1050,1194)==464);
+        check(ResponsiveLayout.selectedTabScrollX(464,530,1050,1194)==664);
+        check(ResponsiveLayout.selectedTabScrollX(664,730,1050,1194)==664);
+        check(ResponsiveLayout.selectedTabScrollX(664,730,150,294)==150);
+        check(ResponsiveLayout.selectedTabScrollX(100,0,1050,1194)==100);
+        for(int count=1;count<=12;count++)for(int selected=0;selected<count;selected++){
+            int x=0;
+            for(int width:new int[]{1280,800,640,600,599,600,850,1280}){
+                ResponsiveLayout l=new ResponsiveLayout(width,800);
+                if(!l.expanded){check(l.stripTabWidth(count)==0);continue;}
+                int tab=l.stripTabWidth(count),viewport=width-70;
+                int left=selected*(tab+6),right=left+tab;
+                int max=Math.max(0,count*(tab+6)-viewport);
+                x=ResponsiveLayout.selectedTabScrollX(Math.min(x,max),viewport,left,right);
+                check(x>=0&&x<=max&&left>=x&&right<=x+viewport);
+            }
+        }
     }
     private static void check(boolean ok){checks++;if(!ok)throw new AssertionError("check "+checks);}
 }
