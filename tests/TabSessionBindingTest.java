@@ -31,7 +31,18 @@ public class TabSessionBindingTest {
         check(!TabSessionBinding.moveTo(tabs,new Object(),a));
         check(!TabSessionBinding.moveTo(tabs,a,null));
         check(tabs.get(2)==c&&tabs.get(3)==a);
-        System.out.println("Tab session binding: 21 checks passed");
+        int[] frame=new int[64];Arrays.fill(frame,0xff000000);
+        check(TabSessionBinding.nearlyBlack(frame));
+        frame[0]=0xffeeeeee;check(TabSessionBinding.nearlyBlack(frame));
+        frame[1]=0xffeeeeee;check(!TabSessionBinding.nearlyBlack(frame));
+        check(!TabSessionBinding.nearlyBlack(new int[]{0xff282828}));
+        check(TabSessionBinding.nearlyBlack(new int[]{0x00000000}));
+        check(!TabSessionBinding.nearlyBlack(new int[]{}));
+        check(TabSessionBinding.suspectDisplay(true,false,false));
+        check(TabSessionBinding.suspectDisplay(false,true,true));
+        check(!TabSessionBinding.suspectDisplay(false,true,false));
+        check(!TabSessionBinding.suspectDisplay(false,false,true));
+        System.out.println("Tab session binding: 31 checks passed");
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }

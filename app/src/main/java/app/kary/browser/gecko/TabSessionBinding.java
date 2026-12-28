@@ -19,6 +19,17 @@ final class TabSessionBinding {
         if(from<0||to<0||from==to)return false;
         tabs.add(to,tabs.remove(from));return true;
     }
+    // Uniform black/transparent frames may be a lost surface. Never treat a dark
+    // page as a failure solely because of its color when no good prior image exists.
+    static boolean nearlyBlack(int[] pixels){
+        if(pixels==null||pixels.length==0)return false;
+        int dark=0;
+        for(int px:pixels)if((px>>>24)<8||(((px>>16)&255)<12&&((px>>8)&255)<12&&(px&255)<12))dark++;
+        return (long)dark*100>=98L*pixels.length;
+    }
+    static boolean suspectDisplay(boolean captureFailed,boolean black,boolean priorContent){
+        return captureFailed||(black&&priorContent);
+    }
     static <S> boolean switchTo(S displayed,S target,Runnable release,Consumer<S> attach) {
         if(displayed==target)return false;
         if(displayed!=null)release.run();

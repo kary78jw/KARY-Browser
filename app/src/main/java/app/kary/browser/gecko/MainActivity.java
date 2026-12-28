@@ -29,6 +29,9 @@ public class MainActivity extends Activity {
     private boolean syncingSettingSwitches;
     private final ArrayList<Tab> tabs=new ArrayList<>();
     private Tab active,mediaOwner;
+    private Tab pendingOverviewTab;
+    private boolean overviewReturn;
+    private int displayGeneration;
     private Dialog tabsDialog;
     private LinearLayout tabsGrid;
     private TextView tabsHeading;
@@ -164,7 +167,7 @@ public class MainActivity extends Activity {
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
-      content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+      content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
       gecko=new GeckoView(this);gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward)active.session.goForward();});
@@ -260,7 +263,7 @@ public class MainActivity extends Activity {
         @Override public void onCrash(GeckoSession s){if(!liveTab(t))return;toast("페이지 엔진이 종료되었습니다. 새 탭에서 다시 열어 주세요.");handler.post(()->closeTab(t));}
       });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
-        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;t.progress=1;if(u!=null)t.url=u;sync();}
+        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active)displayGeneration++;t.progress=1;if(u!=null)t.url=u;sync();}
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t))return;t.progress=p;sync();}
         @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
       });
@@ -300,7 +303,7 @@ public class MainActivity extends Activity {
     // The GeckoView stays attached. Only its display binding changes; live sessions never reload.
     private void select(Tab t){
       if(!liveTab(t))return;
-      hideKey();Tab previous=active;
+      displayGeneration++;hideKey();Tab previous=active;
       if(previous!=null&&previous!=t){
         captureTabPreview(previous);
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
@@ -319,7 +322,85 @@ public class MainActivity extends Activity {
       if(previous!=null&&previous!=t&&previous.session.isOpen())previous.session.setActive(desired[1]&&previous.playing);
       if(t.session.isOpen()){runtime.getWebExtensionController().setTabActive(t.session,true);if(!t.home&&!t.deferred)t.session.setActive(true);}
       sync();persistTabs();
-      if(!t.home&&!t.deferred&&previous!=t)handler.postDelayed(()->captureTabPreview(t),450);
+      if(!t.home&&!t.deferred&&previous!=t){
+        handler.postDelayed(()->captureTabPreview(t),450);
+        scheduleDisplayCheck(t);
+      }
+    }
+    // Wait for the Activity window to regain focus after the full-screen tab dialog.
+    private void finishOverviewReturn(){
+      if(closing||clearingBrowsingData||!overviewReturn||tabsDialog!=null||!hasWindowFocus())return;
+      overviewReturn=false;Tab target=pendingOverviewTab;pendingOverviewTab=null;
+      if(liveTab(target)){select(target);if(target.deferred)openDeferred(target);}
+      if(liveTab(active))scheduleDisplayCheck(active);
+    }
+    private void chooseOverviewTab(Tab t){
+      if(!liveTab(t))return;
+      pendingOverviewTab=t;overviewReturn=true;
+      Dialog d=tabsDialog;if(d!=null)d.dismiss();
+      handler.post(this::finishOverviewReturn);
+    }
+    private boolean displayCheckTarget(Tab t,int generation){
+      return generation==displayGeneration&&liveTab(t)&&active==t&&!t.home&&!t.deferred
+        &&t.pendingUrl==null&&t.progress>=100&&!t.playing&&foreground&&hasWindowFocus()
+        &&tabsDialog==null&&gecko.getVisibility()==View.VISIBLE&&gecko.isAttachedToWindow()
+        &&gecko.getSession()==t.session&&t.session.isOpen();
+    }
+    private void scheduleDisplayCheck(Tab t){
+      int generation=++displayGeneration;
+      // Give the compositor time to present the reattached page before checking the surface.
+      handler.postDelayed(()->checkDisplay(t,generation,false),650);
+    }
+    private SurfaceView browserSurface(){
+      for(int i=0;i<gecko.getChildCount();i++)if(gecko.getChildAt(i) instanceof SurfaceView)return (SurfaceView)gecko.getChildAt(i);
+      return null;
+    }
+    private boolean nearlyBlack(Bitmap image){
+      if(image==null||image.isRecycled()||image.getWidth()<1||image.getHeight()<1)return false;
+      int[] samples=new int[64];
+      try{
+        for(int y=0;y<8;y++)for(int x=0;x<8;x++)samples[y*8+x]=image.getPixel(
+          (int)((long)(2*x+1)*image.getWidth()/16),(int)((long)(2*y+1)*image.getHeight()/16));
+        return TabSessionBinding.nearlyBlack(samples);
+      }catch(RuntimeException e){return false;}
+    }
+    private void checkDisplay(Tab t,int generation,boolean confirm){
+      if(!displayCheckTarget(t,generation))return;
+      SurfaceView surface=browserSurface();
+      if(surface==null)return; // Only sample the actual SurfaceView, not an off-screen web bitmap.
+      if(!surface.getHolder().getSurface().isValid()){displaySample(t,generation,confirm,true);return;}
+      Bitmap sample=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);
+      boolean[] complete={false};
+      Runnable timeout=()->{if(!complete[0]){complete[0]=true;displaySample(t,generation,confirm,true);}};
+      handler.postDelayed(timeout,900);
+      try{
+        PixelCopy.request(surface,sample,result->{
+          if(complete[0]){sample.recycle();return;}
+          complete[0]=true;handler.removeCallbacks(timeout);
+          boolean priorContent=t.thumbnail!=null&&t.url.equals(t.thumbnailUrl)&&!nearlyBlack(t.thumbnail);
+          boolean suspect=TabSessionBinding.suspectDisplay(result!=PixelCopy.SUCCESS,nearlyBlack(sample),priorContent);
+          sample.recycle();displaySample(t,generation,confirm,suspect);
+        },handler);
+      }catch(RuntimeException e){
+        complete[0]=true;handler.removeCallbacks(timeout);sample.recycle();displaySample(t,generation,confirm,true);
+      }
+    }
+    private void displaySample(Tab t,int generation,boolean confirm,boolean suspect){
+      if(!suspect||!displayCheckTarget(t,generation))return;
+      if(!confirm){handler.postDelayed(()->checkDisplay(t,generation,true),350);return;}
+      // One recovery per activation. Reattach the exact same open session, never navigate.
+      displayGeneration++;
+      try{
+        gecko.releaseSession();gecko.setSession(t.session);t.session.setActive(true);
+        runtime.getWebExtensionController().setTabActive(t.session,true);
+        gecko.requestNewSurface();gecko.requestLayout();gecko.invalidate();
+        handler.postDelayed(()->captureTabPreview(t),600);
+      }catch(RuntimeException e){
+        android.util.Log.w("KaryBrowser","Unable to restore tab display",e);
+        if(gecko.getSession()==null&&liveTab(t)&&active==t&&t.session.isOpen()){
+          try{gecko.setSession(t.session);t.session.setActive(true);}catch(RuntimeException ignored){}
+        }
+      }
     }
     private void showDeferredPanel(Tab t){
       removeHomePanel();
@@ -445,6 +526,8 @@ public class MainActivity extends Activity {
       try{gecko.capturePixels().accept(result->runOnUiThread(()->{
         if(closing||!tabs.contains(t)||t!=active||gecko.getSession()!=t.session||t.home||generation!=t.previewGeneration||!url.equals(t.url)||!(result instanceof Bitmap))return;
         Bitmap image=(Bitmap)result;if(image.getWidth()<=0||image.getHeight()<=0)return;
+        // A transient black compositor frame must not replace a good thumbnail.
+        if(nearlyBlack(image)&&t.thumbnail!=null&&url.equals(t.thumbnailUrl)&&!nearlyBlack(t.thumbnail))return;
         float scale=Math.min(1f,Math.min(360f/image.getWidth(),480f/image.getHeight()));
         t.thumbnail=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(image.getWidth()*scale)),Math.max(1,Math.round(image.getHeight()*scale)),true);t.thumbnailUrl=url;
         ImageView card=tabPreviewViews.get(t);if(card!=null&&tabsDialog!=null&&tabsDialog.isShowing()){card.setPadding(0,0,0,0);card.setImageBitmap(t.thumbnail);card.setScaleType(ImageView.ScaleType.CENTER_CROP);card.setBackground(rounded(BG,16));}
@@ -452,6 +535,7 @@ public class MainActivity extends Activity {
     }
     private void showTabs(){
       if(tabsDialog!=null&&tabsDialog.isShowing())return;
+      displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
       hideKey();captureTabPreview(active);
       Dialog d=new Dialog(this);tabsDialog=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);
       final int tabsBackground=0xfff4f7f7;
@@ -479,7 +563,7 @@ public class MainActivity extends Activity {
       plus.setBackground(rounded(MINT,tabBadgeRadius));plus.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       plusTarget.addView(plus,new FrameLayout.LayoutParams(dp(tabBadgeWidth),dp(tabBadgeHeight),Gravity.CENTER));
       footer.addView(plusTarget,new LinearLayout.LayoutParams(dp(48),dp(48)));
-      d.setOnDismissListener(x->{endTabDrag();tabPreviewViews.clear();tabCardViews.clear();tabsScroll=null;tabsDialog=null;tabsGrid=null;tabsHeading=null;});
+      d.setOnDismissListener(x->{endTabDrag();tabPreviewViews.clear();tabCardViews.clear();tabsScroll=null;tabsDialog=null;tabsGrid=null;tabsHeading=null;overviewReturn=true;handler.post(this::finishOverviewReturn);});
       d.setContentView(screen);renderTabGrid();d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setStatusBarColor(tabsBackground);w.setNavigationBarColor(tabsBackground);w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
     }
     private void renderTabGrid(){
@@ -501,7 +585,7 @@ public class MainActivity extends Activity {
           else{preview.setImageResource(android.R.drawable.ic_menu_view);preview.setPadding(dp(48),dp(39),dp(48),dp(39));}
           card.addView(preview,new LinearLayout.LayoutParams(-1,0,1));if(!t.home)tabPreviewViews.put(t,preview);
           card.setContentDescription(name+(t==active?" · 현재 탭":t.deferred?" · 연결 대기":""));
-          View.OnClickListener open=v->{Dialog current=tabsDialog;if(current!=null)current.dismiss();handler.post(()->{select(t);if(t.deferred)openDeferred(t);});};
+          View.OnClickListener open=v->chooseOverviewTab(t);
           card.setOnClickListener(open);title.setOnClickListener(open);preview.setOnClickListener(open);
           View.OnLongClickListener reorder=v->startTabDrag(t,card);
           card.setOnLongClickListener(reorder);title.setOnLongClickListener(reorder);preview.setOnLongClickListener(reorder);
@@ -724,7 +808,7 @@ public class MainActivity extends Activity {
     // Persist the reset marker first, so interrupted deletion never restores old tabs on launch.
     private void clearBrowsingData(){
       if(closing||clearingBrowsingData)return;
-      clearingBrowsingData=true;
+      clearingBrowsingData=true;displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
       SharedPreferences.Editor reset=prefs.edit().putBoolean(RESET_PENDING,true).putBoolean(BLANK_AFTER_RESET,true).remove("history");
       try{if(!tabs.isEmpty())saveTabSnapshot(reset,true);}catch(JSONException e){clearingBrowsingData=false;showResetFailure();return;}
       boolean committed=reset.commit();
@@ -889,8 +973,21 @@ public class MainActivity extends Activity {
 
     private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
+    @Override public void onWindowFocusChanged(boolean focused){
+      super.onWindowFocusChanged(focused);
+      if(focused&&!closing)handler.post(()->{
+        if(!hasWindowFocus()||closing)return;
+        boolean returning=overviewReturn;
+        finishOverviewReturn();
+        if(liveTab(active)&&tabsDialog==null&&!active.home&&!active.deferred
+          &&active.session.isOpen()&&gecko.getSession()==active.session){
+          active.session.setActive(true);gecko.requestLayout();gecko.invalidate();
+          if(!returning)scheduleDisplayCheck(active);
+        }
+      });
+    }
     @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home&&active.session.isOpen())active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
-    @Override protected void onStop(){persistTabs();foreground=false;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
+    @Override protected void onStop(){persistTabs();foreground=false;displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
     @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
     @Override protected void onDestroy(){closing=true;offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
