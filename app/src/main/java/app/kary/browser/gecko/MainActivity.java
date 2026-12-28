@@ -223,7 +223,13 @@ public class MainActivity extends Activity {
         switch(kind){
           case "back":path.moveTo(15,5);path.lineTo(8,12);path.lineTo(15,19);c.drawPath(path,p);break;
           case "forward":path.moveTo(9,5);path.lineTo(16,12);path.lineTo(9,19);c.drawPath(path,p);break;
-          case "home":path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,21);path.lineTo(15,21);path.lineTo(15,15);path.lineTo(9,15);path.lineTo(9,21);path.lineTo(3,21);path.close();c.drawPath(path,p);break;
+          case "home":
+            // KARY home: open, rounded silhouette with a small mint doorway.
+            path.moveTo(2.8f,10.8f);path.lineTo(12,3.5f);path.lineTo(21.2f,10.8f);
+            path.moveTo(5,11);path.lineTo(5,18.5f);path.quadTo(5,20.5f,7,20.5f);path.lineTo(8.2f,20.5f);
+            path.moveTo(19,11);path.lineTo(19,18.5f);path.quadTo(19,20.5f,17,20.5f);path.lineTo(15.8f,20.5f);
+            c.drawPath(path,p);p.setStyle(Paint.Style.FILL);p.setColor(MINT);
+            c.drawRoundRect(10.1f,14f,13.9f,20.8f,1.6f,1.6f,p);break;
           case "tabs":c.drawRoundRect(3,3,21,21,4,4,p);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(11);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));c.drawText(getText().toString(),12,16,p);break;
           default:c.drawLine(4,6,20,6,p);c.drawLine(4,12,20,12,p);c.drawLine(4,18,20,18,p);
         }c.restore();
