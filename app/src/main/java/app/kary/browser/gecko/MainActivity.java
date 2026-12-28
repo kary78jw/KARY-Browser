@@ -575,11 +575,11 @@ public class MainActivity extends Activity {
       homePanel=homeView();content.addView(homePanel,new FrameLayout.LayoutParams(-1,-1));
     }
     private void removeHomePanel(){if(homePanel!=null){content.removeView(homePanel);homePanel=null;}homeSearch=null;homeScroll=null;homePage=null;homeQuick=null;homeShortcutsGrid=null;homeColumnsRendered=-1;}
-    // The display handoff remains navigation-free. Only an explicit user action reloads.
+    // Switching tabs preserves the loaded session. Only refresh gestures or the toolbar reload.
     private void selectUserTab(Tab t){
       if(!liveTab(t))return;
       if(t!=active)select(t);
-      reloadTab(t,true);
+      if(t.deferred)openDeferred(t);
     }
     private void reloadTab(Tab t,boolean loadedWebOnly){
       if(!liveTab(t)||t!=active||t.home||prefs.getBoolean(RESET_PENDING,false))return;
