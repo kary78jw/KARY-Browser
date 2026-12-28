@@ -30,6 +30,23 @@ final class TabSessionBinding {
     static boolean suspectDisplay(boolean captureFailed,boolean black,boolean priorContent){
         return captureFailed||(black&&priorContent);
     }
+    // A downward single-finger gesture, authorized by Gecko's scroll hit-test.
+    static final class PullGesture {
+        private final float x,y,threshold,slop;
+        private float dx,dy;
+        private boolean cancelled,allowed;
+        boolean decided,released;
+        PullGesture(float x,float y,float threshold,float slop){
+            this.x=x;this.y=y;this.threshold=threshold;this.slop=slop;
+        }
+        void move(float x,float y){
+            dx=x-this.x;dy=y-this.y;
+            if(dy< -slop||(Math.abs(dx)>slop&&Math.abs(dx)>Math.max(0,dy)*.75f))cancelled=true;
+        }
+        void resolve(boolean allow){decided=true;allowed=allow;}
+        void release(){released=true;}
+        boolean ready(){return released&&decided&&allowed&&!cancelled&&dy>=threshold&&Math.abs(dx)<=dy*.75f;}
+    }
     static <S> boolean switchTo(S displayed,S target,Runnable release,Consumer<S> attach) {
         if(displayed==target)return false;
         if(displayed!=null)release.run();

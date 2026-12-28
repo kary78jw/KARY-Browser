@@ -37,10 +37,16 @@ final class ResponsiveLayout {
         homeTopPadding=expanded?(width>height?48:96):76;
 
         dialogWidth=expanded?Math.min(620,width-48):-1;
-        // Leave room for header, footer and window margins even when split.
-        dialogBodyHeight=Math.max(80,Math.min(height-(expanded?164:150),Math.round(height*(expanded?.72f:.55f))));
+        // Wrap content up to the full available window, reserving only actual chrome.
+        dialogBodyHeight=Math.max(0,height-76);
         menuWidth=expanded?Math.min(292,width-24):Math.min(236,Math.max(1,width-16));
         menuRowHeight=expanded?56:52;
+    }
+    int sheetBodyHeight(boolean footer){
+        return Math.max(0,dialogBodyHeight-(footer?54:0));
+    }
+    int fittingMenuRowHeight(int available,int rows){
+        return clamp((available-16)/Math.max(1,rows),44,menuRowHeight);
     }
     // Fixed plus button and padding stay visible; overflow scrolls horizontally.
     int stripTabWidth(int count){

@@ -42,7 +42,18 @@ public class TabSessionBindingTest {
         check(TabSessionBinding.suspectDisplay(false,true,true));
         check(!TabSessionBinding.suspectDisplay(false,true,false));
         check(!TabSessionBinding.suspectDisplay(false,false,true));
-        System.out.println("Tab session binding: 31 checks passed");
+        testPullGestures();
+        System.out.println("Tab session binding and pull-refresh checks passed");
+    }
+    private static void testPullGestures(){
+        TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(20,30,88,8);
+        g.move(23,130);g.resolve(true);check(!g.ready());g.release();check(g.ready());
+        g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(22,130);g.release();check(!g.ready());g.resolve(true);check(g.ready());
+        g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(22,130);g.resolve(false);g.release();check(!g.ready());
+        g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(22,100);g.resolve(true);g.release();check(!g.ready());
+        g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(150,38);g.move(20,140);g.resolve(true);g.release();check(!g.ready());
+        g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(20,5);g.move(20,140);g.resolve(true);g.release();check(!g.ready());
+        g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(20,150);g.move(20,60);g.resolve(true);g.release();check(!g.ready());
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }

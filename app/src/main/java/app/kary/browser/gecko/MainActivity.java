@@ -15,7 +15,6 @@ import android.widget.*;
 import org.mozilla.geckoview.*;
 import org.json.*;
 import java.util.*;
-import java.lang.ref.WeakReference;
 
 public class MainActivity extends Activity {
     private static GeckoRuntime runtime;
@@ -67,7 +66,7 @@ public class MainActivity extends Activity {
     private Dialog menuDialog;
     private LinearLayout menuPanel;
     private ResponsiveLayout responsive,tabLayout;
-    private final WeakHashMap<Dialog,WeakReference<View>> responsiveSheets=new WeakHashMap<>();
+    private final Set<Dialog> responsiveSheets=Collections.newSetFromMap(new WeakHashMap<Dialog,Boolean>());
     private final Runnable resizeUi=this::refreshResponsiveLayout;
     private FrameLayout content;
     private GeckoView gecko;
@@ -85,7 +84,7 @@ public class MainActivity extends Activity {
       final SecureDnsPolicy.Attempt dnsAttempt=new SecureDnsPolicy.Attempt();
       String url="",title="새 탭",mediaTitle="",pendingUrl=null;
       boolean home=true,back=false,forward=false,playing=false,desktop=false,deferred=false;
-      int progress=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage=""; int previewGeneration=0;
+      int progress=0,scrollY=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage=""; int previewGeneration=0;
     }
     @Override public void onCreate(Bundle state){
       super.onCreate(state);
@@ -139,7 +138,7 @@ public class MainActivity extends Activity {
         placeNavigation(next);
         if(homePage!=null)applyHomeLayout(next);
         if(menuDialog!=null&&menuDialog.isShowing())applyMenuLayout(menuDialog,next);
-        for(Dialog dialog:new ArrayList<>(responsiveSheets.keySet()))if(dialog!=null){
+        for(Dialog dialog:new ArrayList<>(responsiveSheets))if(dialog!=null){
           if(dialog.isShowing())applySheetLayout(dialog,next);else responsiveSheets.remove(dialog);
         }
         if(updater!=null)updater.resizeDialog(next);
@@ -187,26 +186,24 @@ public class MainActivity extends Activity {
     private Dialog sheet(String title,LinearLayout body,View footer){return sheet(title,body,footer,true);}
     private Dialog sheet(String title,LinearLayout body,View footer,boolean showClose){
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-      LinearLayout outer=column();outer.setPadding(dp(16),dp(8),dp(16),dp(16));outer.setBackground(rounded(BG,24));
-      View grip=new View(this);grip.setBackground(rounded(0xffc4cece,3));LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(dp(36),dp(4));gp.gravity=Gravity.CENTER_HORIZONTAL;outer.addView(grip,gp);
-      LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(56),1));
+      LinearLayout outer=column();outer.setPadding(dp(12),dp(6),dp(12),dp(12));outer.setBackground(rounded(BG,24));
+      LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(48),1));
       if(showClose){TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setOnClickListener(v->d.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));}
       outer.addView(header);
       ScrollView scroll=new ScrollView(this){
         @Override protected void onMeasure(int widthSpec,int heightSpec){
-          int max=dp(windowLayout().dialogBodyHeight),size=MeasureSpec.getSize(heightSpec);
+          int max=dp(windowLayout().sheetBodyHeight(footer!=null)),size=MeasureSpec.getSize(heightSpec);
           if(MeasureSpec.getMode(heightSpec)==MeasureSpec.UNSPECIFIED||size>max)
             heightSpec=MeasureSpec.makeMeasureSpec(max,MeasureSpec.AT_MOST);
           super.onMeasure(widthSpec,heightSpec);
         }
       };
-      scroll.setFillViewport(false);scroll.addView(body);scroll.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));outer.addView(scroll);outer.setMinimumHeight(dp(100));
-      if(footer!=null){LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(52));fp.topMargin=dp(8);outer.addView(footer,fp);}
-      d.setContentView(outer);d.setCanceledOnTouchOutside(true);responsiveSheets.put(d,new WeakReference<>(grip));return d;
+      scroll.setFillViewport(false);scroll.addView(body);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
+      if(footer!=null){LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(48));fp.topMargin=dp(6);outer.addView(footer,fp);}
+      d.setContentView(outer);d.setCanceledOnTouchOutside(true);responsiveSheets.add(d);return d;
     }
     private void applySheetLayout(Dialog d,ResponsiveLayout l){
       Window w=d.getWindow();if(w==null)return;
-      WeakReference<View> gripRef=responsiveSheets.get(d);View grip=gripRef==null?null:gripRef.get();if(grip!=null)grip.setVisibility(l.expanded?View.GONE:View.VISIBLE);
       w.setGravity(l.expanded?Gravity.CENTER:Gravity.BOTTOM);
       w.setLayout(l.expanded?dp(l.dialogWidth):-1,-2);
       w.getDecorView().requestLayout();
@@ -278,7 +275,7 @@ public class MainActivity extends Activity {
       tabletTabStrip=new TabletTabStrip<>(this,new TabletTabStrip.Adapter<Tab>(){
         @Override public String title(Tab t){return t.home?"새 탭":BrowserRules.siteName(t.url,t.title);}
         @Override public Bitmap icon(Tab t){return !t.home&&SiteIconPolicy.sameOrigin(t.siteIconPage,t.url)?t.siteIcon:null;}
-        @Override public void select(Tab t){if(liveTab(t)){if(t!=active)MainActivity.this.select(t);if(t.deferred)openDeferred(t);}}
+        @Override public void select(Tab t){selectUserTab(t);}
         @Override public void close(Tab t){if(liveTab(t))closeTab(t);}
         @Override public void add(){if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;hideKey();if(tabs.size()<12)createTab(true,true);else toast("최대 12개 탭");}
         @Override public void move(Tab from,Tab to){if(liveTab(from)&&liveTab(to)&&TabSessionBinding.moveTo(tabs,from,to)){persistTabs();if(tabsGrid!=null)renderTabGrid();}}
@@ -293,13 +290,13 @@ public class MainActivity extends Activity {
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
       field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
-      refresh.setOnClickListener(v->{if(active!=null&&!active.home){if(active.deferred)openDeferred(active);else if(active.session.isOpen()){active.dnsAttempt.begin(active.url,dnsPolicy.active,false);active.session.reload();}}});
+      refresh.setOnClickListener(v->reloadTab(active,false));
       shield=new ShieldControl();shield.setContentDescription("북마크");
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
       content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
-      gecko=new GeckoView(this);gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
+      gecko=new PullRefreshView();gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
       homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
@@ -464,8 +461,11 @@ public class MainActivity extends Activity {
         @Override public void onFullScreen(GeckoSession s,boolean full){if(liveTab(t)&&t==active)setFull(full);}
         @Override public void onCrash(GeckoSession s){if(!liveTab(t))return;toast("페이지 엔진이 종료되었습니다. 새 탭에서 다시 열어 주세요.");handler.post(()->closeTab(t));}
       });
+      t.session.setScrollDelegate(new GeckoSession.ScrollDelegate(){
+        @Override public void onScrollChanged(GeckoSession s,int x,int y){if(liveTab(t))t.scrollY=y;}
+      });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
-        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active)displayGeneration++;t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
+        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active)displayGeneration++;t.scrollY=0;t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t))return;t.progress=p;sync();}
         @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;if(success)t.dnsAttempt.complete();if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
       });
@@ -577,7 +577,78 @@ public class MainActivity extends Activity {
       homePanel=homeView();content.addView(homePanel,new FrameLayout.LayoutParams(-1,-1));
     }
     private void removeHomePanel(){if(homePanel!=null){content.removeView(homePanel);homePanel=null;}homeSearch=null;homeScroll=null;homePage=null;homeQuick=null;homeShortcutsGrid=null;homeColumnsRendered=-1;}
-    // The GeckoView stays attached. Only its display binding changes; live sessions never reload.
+    // The display handoff remains navigation-free. Only an explicit user action reloads.
+    private void selectUserTab(Tab t){
+      if(!liveTab(t))return;
+      if(t!=active)select(t);
+      reloadTab(t,true);
+    }
+    private void reloadTab(Tab t,boolean loadedWebOnly){
+      if(!liveTab(t)||t!=active||t.home||prefs.getBoolean(RESET_PENDING,false))return;
+      if(t.deferred){openDeferred(t);return;}
+      if(t.pendingUrl!=null||!t.session.isOpen()||gecko.getSession()!=t.session)return;
+      if(loadedWebOnly&&(!BrowserRules.webUrl(t.url)||t.progress<100))return;
+      // Mark the load before calling Gecko to prevent repeated taps from queuing a second reload.
+      int previous=t.progress;
+      try{t.dnsAttempt.begin(t.url,dnsPolicy.active,false);t.progress=1;displayGeneration++;sync();t.session.reload();}
+      catch(RuntimeException e){t.progress=previous;sync();toast("새로고침할 수 없습니다.");}
+    }
+    private boolean canPullRefresh(Tab t){
+      return liveTab(t)&&t==active&&!t.home&&!t.deferred&&t.pendingUrl==null&&t.progress>=100
+        &&t.scrollY<=0&&!fullscreen&&foreground&&hasWindowFocus()&&!prefs.getBoolean(RESET_PENDING,false)
+        &&BrowserRules.webUrl(t.url)&&t.session.isOpen()&&gecko.getSession()==t.session;
+    }
+    // Gecko's real touch hit-test identifies scrollable nested content and CSS overscroll rules.
+    // Each event goes to Gecko once; normal scrolling, links and pinch zoom remain native.
+    private final class PullRefreshView extends GeckoView {
+      private TabSessionBinding.PullGesture pull;
+      private Tab target;
+      private int generation;
+      PullRefreshView(){super(MainActivity.this);}
+      private void cancelPull(){pull=null;target=null;}
+      private void finishPull(TabSessionBinding.PullGesture g){
+        if(pull!=g)return;
+        if(!g.released)return;
+        if(!g.decided)return; // The engine can finish its hit-test shortly after ACTION_UP.
+        Tab t=target;boolean refresh=g.ready()&&generation==displayGeneration&&canPullRefresh(t);
+        cancelPull();
+        if(refresh){performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);reloadTab(t,true);}
+      }
+      @Override public boolean onTouchEvent(MotionEvent e){
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+          cancelPull();
+          if(e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER||!canPullRefresh(active))return super.onTouchEvent(e);
+          final TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(e.getX(),e.getY(),dp(88),ViewConfiguration.get(MainActivity.this).getScaledTouchSlop());
+          pull=g;target=active;generation=displayGeneration;
+          // This replaces (rather than duplicates) the normal Gecko ACTION_DOWN dispatch.
+          onTouchEventForDetailResult(e).accept(detail->runOnUiThread(()->{
+            if(pull!=g)return;
+            g.resolve(detail!=null
+              &&detail.handledResult()!=PanZoomController.INPUT_RESULT_HANDLED_CONTENT
+              &&detail.handledResult()!=PanZoomController.INPUT_RESULT_IGNORED
+              &&(detail.scrollableDirections()&PanZoomController.SCROLLABLE_FLAG_TOP)==0
+              &&(detail.overscrollDirections()&PanZoomController.OVERSCROLL_FLAG_VERTICAL)!=0);
+            finishPull(g);
+          }),error->runOnUiThread(()->{if(pull==g)cancelPull();}));
+          return true;
+        }
+        TabSessionBinding.PullGesture g=pull;
+        if(g!=null){
+          if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1
+             ||generation!=displayGeneration||!canPullRefresh(target)){cancelPull();g=null;}
+          else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)g.move(e.getX(),e.getY());
+        }
+        boolean handled=super.onTouchEvent(e);
+        if(action==MotionEvent.ACTION_UP&&g!=null){
+          g.release();final TabSessionBinding.PullGesture ended=g;
+          handler.post(()->finishPull(ended));
+          handler.postDelayed(()->{if(pull==ended)cancelPull();},400);
+        }
+        return handled;
+      }
+    }
+    // The GeckoView stays attached. Only the display binding changes here.
     private void select(Tab t){
       if(!liveTab(t))return;
       displayGeneration++;hideKey();Tab previous=active;
@@ -608,7 +679,7 @@ public class MainActivity extends Activity {
     private void finishOverviewReturn(){
       if(closing||clearingBrowsingData||!overviewReturn||tabsDialog!=null||!hasWindowFocus())return;
       overviewReturn=false;Tab target=pendingOverviewTab;pendingOverviewTab=null;
-      if(liveTab(target)){select(target);if(target.deferred)openDeferred(target);}
+      if(liveTab(target))selectUserTab(target);
       if(liveTab(active))scheduleDisplayCheck(active);
     }
     private void chooseOverviewTab(Tab t){
@@ -1244,20 +1315,21 @@ public class MainActivity extends Activity {
     }
     private void applyMenuLayout(Dialog d,ResponsiveLayout l){
       Window w=d.getWindow();if(w==null||menuPanel==null)return;
-      for(int i=0;i<menuPanel.getChildCount();i++){
-        View tile=menuPanel.getChildAt(i);height(tile,l.menuRowHeight);
+      int usable=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();
+      int limit=Math.max(dp(48),usable-dp(l.menuAnchorOffset+12));
+      int rows=menuPanel.getChildCount();int rowHeight=l.fittingMenuRowHeight(pixelsToDp(limit),rows);
+      for(int i=0;i<rows;i++){
+        View tile=menuPanel.getChildAt(i);height(tile,rowHeight);
         if(tile instanceof LinearLayout&&((LinearLayout)tile).getChildCount()>1){
           View label=((LinearLayout)tile).getChildAt(1);if(label instanceof TextView)((TextView)label).setTextSize(l.expanded?15:14);
         }
       }
-      int usable=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();
-      int limit=l.expanded?usable-dp(l.menuAnchorOffset+12):root.getHeight()-dp(100);
-      int width=dp(l.menuWidth),height=Math.min(dp(8*l.menuRowHeight+16),Math.max(dp(100),limit));
+      int width=dp(l.menuWidth),height=Math.min(dp(rows*rowHeight+16),limit);
       w.setGravity(Gravity.RIGHT|(l.expanded?Gravity.TOP:Gravity.BOTTOM));
       w.setLayout(width,height);WindowManager.LayoutParams attrs=w.getAttributes();
       attrs.x=dp(8);attrs.y=dp(l.menuAnchorOffset);attrs.dimAmount=.16f;w.setAttributes(attrs);
     }
-    private void menuAction(int n){switch(n){case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:toggleDesktopMode();break;case 6:LinearLayout info=column();Dialog about=sheet("KARY Browser "+updater.currentName(),info);TextView desc=sheetText(updater.componentSummary()+"\n독립 개발 앱",14,INK);desc.setPadding(dp(12),dp(12),dp(12),dp(12));showSheet(about);break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
+    private void menuAction(int n){switch(n){case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:toggleDesktopMode();break;case 6:updater.show();break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
 
     private void saveCurrentOffline(){
       Tab t=active;
@@ -1326,8 +1398,6 @@ public class MainActivity extends Activity {
         list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
       }
       addSecureDnsSetting(list);
-      LinearLayout.LayoutParams update=new LinearLayout.LayoutParams(-1,dp(52));update.topMargin=dp(8);
-      list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),update);
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
       showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }

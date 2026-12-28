@@ -9,7 +9,16 @@ final class ResponsiveLayoutTest {
         check(phone.homeColumns==4&&phone.dialogWidth==-1&&phone.menuWidth==236);
         ResponsiveLayout landscape=new ResponsiveLayout(780,360);
         check(!landscape.expanded&&landscape.tabColumns==3);
-        check(landscape.dialogBodyHeight<=210);
+        check(landscape.dialogBodyHeight==284&&landscape.sheetBodyHeight(true)==230);
+        check(phone.sheetBodyHeight(false)==704&&phone.sheetBodyHeight(true)==650);
+        check(phone.fittingMenuRowHeight(432,8)==52);
+        check(phone.fittingMenuRowHeight(400,8)==48);
+        check(phone.fittingMenuRowHeight(180,8)==44);
+        for(int h:new int[]{100,200,320,480,780,1200}){
+            ResponsiveLayout l=new ResponsiveLayout(393,h);
+            check(l.sheetBodyHeight(false)>=0&&l.sheetBodyHeight(false)<=h);
+            check(l.sheetBodyHeight(true)>=0&&l.sheetBodyHeight(true)<=l.sheetBodyHeight(false));
+        }
         ResponsiveLayout narrow=new ResponsiveLayout(260,700);
         check(narrow.tabColumns==1&&narrow.homeColumns==3);
         ResponsiveLayout smallTablet=new ResponsiveLayout(600,920);

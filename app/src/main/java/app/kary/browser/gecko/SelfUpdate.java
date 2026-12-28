@@ -46,9 +46,8 @@ final class SelfUpdate {
     private Release available;
     private String status="";
     private AlertDialog dialog;
-    private int compactDialogWidth=-2;
     private EditText feedInput;
-    private TextView statusView, releaseView, lastCheckView, savedFeedView;
+    private TextView statusView, releaseView, lastCheckView, savedFeedView, releaseNotesView;
     private Button checkButton, downloadButton, importButton, installButton, saveButton;
     private Switch automatic;
     private ProgressBar progress;
@@ -128,7 +127,7 @@ final class SelfUpdate {
     void close(){closed=true;worker.shutdownNow();if(dialog!=null)dialog.dismiss();}
     private TextView label(String s,int sp,int color){
         TextView t=new TextView(host);t.setText(s);t.setTextSize(sp);t.setTextColor(color);t.setGravity(Gravity.START);
-        t.setPadding(0,dp(5),0,dp(5));return t;
+        t.setPadding(0,dp(3),0,dp(3));return t;
     }
     private void add(LinearLayout parent,View v){parent.addView(v,new LinearLayout.LayoutParams(-1,-2));}
     private Button btn(String s,boolean primary){
@@ -138,25 +137,17 @@ final class SelfUpdate {
         b.setMinimumHeight(dp(46));b.setPadding(dp(12),dp(8),dp(12),dp(8));return b;
     }
     private void addButton(LinearLayout p,Button b){
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.topMargin=dp(7);p.addView(b,lp);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.topMargin=dp(5);p.addView(b,lp);
     }
     void show(){
         if(closed||host.isFinishing()||dialog!=null&&dialog.isShowing())return;
-        LinearLayout body=new LinearLayout(host);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(20),dp(4),dp(20),dp(20));
-        TextView installed=label("설치된 버전 · "+currentName+" ("+currentCode+")",17,INK);
+        LinearLayout body=new LinearLayout(host);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(4),dp(16),dp(12));
+        body.setFocusableInTouchMode(true);
+        TextView installed=label("KARY Browser "+currentName+" ("+currentCode+")",17,INK);
         installed.setTypeface(null,Typeface.BOLD);add(body,installed);
-        add(body,label(componentSummary()+"\n광고 차단 필터는 uBlock Origin 내부에서 갱신",14,SECONDARY));
-        TextView server=label("업데이트 배포 주소",15,INK);server.setTypeface(null,Typeface.BOLD);add(body,server);
-        feedInput=new EditText(host);feedInput.setTextSize(14);feedInput.setSingleLine(true);
-        feedInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        feedInput.setHint("GitHub 사용자/저장소 또는 HTTPS 주소");feedInput.setText(feed());add(body,feedInput);
-        saveButton=btn("배포 주소 저장",false);addButton(body,saveButton);saveButton.setOnClickListener(v->saveFeed());
-        add(body,label("GitHub 저장소 주소를 입력하면 최신 릴리스의 update.json으로 연결됩니다.",12,SECONDARY));
-        savedFeedView=label("",12,SECONDARY);add(body,savedFeedView);
-        automatic=new Switch(host);automatic.setText("앱을 열 때 하루 한 번 자동 확인");automatic.setTextColor(INK);
-        automatic.setChecked(prefs.getBoolean("automatic",true));
-        automatic.setOnCheckedChangeListener((button,value)->prefs.edit().putBoolean("automatic",value).apply());add(body,automatic);
-        lastCheckView=label("",12,SECONDARY);add(body,lastCheckView);
+        add(body,label(componentSummary(),13,SECONDARY));
+        add(body,label("독립 개발 앱",12,SECONDARY));
+
         checkButton=btn("업데이트 확인",true);addButton(body,checkButton);checkButton.setOnClickListener(v->check(false));
         statusView=label("",14,INK);add(body,statusView);
         progress=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
@@ -164,20 +155,40 @@ final class SelfUpdate {
         releaseView=label("",14,SECONDARY);add(body,releaseView);
         downloadButton=btn("다운로드 및 검증",true);addButton(body,downloadButton);downloadButton.setOnClickListener(v->download());
         installButton=btn("검증된 APK 설치",true);addButton(body,installButton);installButton.setOnClickListener(v->install());
-        importButton=btn("저장된 APK 선택하여 업데이트",false);addButton(body,importButton);importButton.setOnClickListener(v->pick());
-        add(body,label("엔진과 내장 확장은 새 APK에 포함됩니다. 앱과 동일한 서명, 더 높은 버전만 설치할 수 있습니다.",12,SECONDARY));
-        ScrollView scroll=new ScrollView(host);scroll.addView(body);
-        dialog=new AlertDialog.Builder(host).setTitle("업데이트 관리").setView(scroll).setNegativeButton("닫기",null).create();
+        automatic=new Switch(host);automatic.setText("앱 자동 업데이트 확인");automatic.setTextColor(INK);
+        automatic.setChecked(prefs.getBoolean("automatic",true));automatic.setMinHeight(dp(44));
+        automatic.setOnCheckedChangeListener((button,value)->prefs.edit().putBoolean("automatic",value).apply());add(body,automatic);
+        lastCheckView=label("",12,SECONDARY);add(body,lastCheckView);
+
+        // Keep the default app-information page compact. The existing custom feed
+        // and local APK import remain accessible without a second popup.
+        Button advancedButton=btn("배포 설정 및 APK 선택",false);addButton(body,advancedButton);
+        LinearLayout advanced=new LinearLayout(host);advanced.setOrientation(LinearLayout.VERTICAL);advanced.setVisibility(View.GONE);add(body,advanced);
+        advancedButton.setOnClickListener(v->{
+            boolean open=advanced.getVisibility()!=View.VISIBLE;
+            advanced.setVisibility(open?View.VISIBLE:View.GONE);
+            advancedButton.setText(open?"배포 설정 접기":"배포 설정 및 APK 선택");
+        });
+        TextView server=label("업데이트 배포 주소",15,INK);server.setTypeface(null,Typeface.BOLD);add(advanced,server);
+        feedInput=new EditText(host);feedInput.setTextSize(14);feedInput.setSingleLine(true);
+        feedInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        feedInput.setHint("GitHub 사용자/저장소 또는 HTTPS 주소");feedInput.setText(feed());add(advanced,feedInput);
+        saveButton=btn("배포 주소 저장",false);addButton(advanced,saveButton);saveButton.setOnClickListener(v->saveFeed());
+        savedFeedView=label("",12,SECONDARY);add(advanced,savedFeedView);
+        importButton=btn("저장된 APK 선택하여 업데이트",false);addButton(advanced,importButton);importButton.setOnClickListener(v->pick());
+        releaseNotesView=label("",13,SECONDARY);add(advanced,releaseNotesView);
+        add(advanced,label("엔진과 내장 확장은 새 APK에 포함됩니다. 앱과 동일한 서명, 더 높은 버전만 설치할 수 있습니다.",12,SECONDARY));
+        ScrollView scroll=new ScrollView(host);scroll.setFillViewport(false);scroll.addView(body);
+        dialog=new AlertDialog.Builder(host).setTitle("앱 정보").setView(scroll).setNegativeButton("닫기",null).create();
         dialog.setOnDismissListener(x->{dialog=null;feedInput=null;statusView=null;});
-        dialog.show();dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        compactDialogWidth=dialog.getWindow().getAttributes().width;
+        body.requestFocus();dialog.show();dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         android.content.res.Configuration config=host.getResources().getConfiguration();
         resizeDialog(new ResponsiveLayout(config.screenWidthDp,config.screenHeightDp));
         render();
     }
     void resizeDialog(ResponsiveLayout layout){
         if(dialog==null||!dialog.isShowing()||dialog.getWindow()==null)return;
-        dialog.getWindow().setLayout(layout.expanded?dp(layout.dialogWidth):compactDialogWidth,-2);
+        dialog.getWindow().setLayout(dp(layout.expanded?layout.dialogWidth:Math.max(1,layout.width-24)),-2);
     }
     private void render(){
         if(dialog==null||!dialog.isShowing()||statusView==null)return;
@@ -186,13 +197,14 @@ final class SelfUpdate {
         lastCheckView.setText(last==0?"마지막 성공 확인: 없음":"마지막 성공 확인: "+DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(last)));
         statusView.setText(status+(ready==null?"":"\n설치 대기: "+readyName+" ("+readyCode+")"));
         if(available!=null){
-            String extra=available.notes.isEmpty()?"":"\n"+available.notes;
             releaseView.setText("새 버전 "+available.name+" · "+String.format(Locale.KOREA,"%.1f MB",available.size/1000000d)+
               "\nGeckoView "+component(available.components,"geckoView")+
               "\nuBlock Origin "+component(available.components,"uBlockOrigin")+
-              "\nVideo Background Play Fix "+component(available.components,"videoBackgroundPlayFix")+extra);
+              "\nVideo Background Play Fix "+component(available.components,"videoBackgroundPlayFix"));
         } else releaseView.setText("");
         releaseView.setVisibility(available==null?View.GONE:View.VISIBLE);
+        releaseNotesView.setText(available==null?"":available.notes);
+        releaseNotesView.setVisibility(available!=null&&!available.notes.isEmpty()?View.VISIBLE:View.GONE);
         progress.setVisibility(busy?View.VISIBLE:View.GONE);
         checkButton.setEnabled(!busy&&!feed().isEmpty());saveButton.setEnabled(!busy);feedInput.setEnabled(!busy);
         importButton.setEnabled(!busy);automatic.setEnabled(!busy);
@@ -232,7 +244,7 @@ final class SelfUpdate {
                     available=UpdatePolicy.newer(currentCode,release.versionCode)?release:null;
                     finish(available==null?"설치된 버전이 현재 배포판과 같거나 더 최신입니다.":"새 업데이트가 있습니다.");
                     if(auto&&available!=null&&foreground&&dialog==null)
-                        Toast.makeText(host,"KARY Browser "+available.name+" 업데이트가 있습니다. 설정에서 확인하세요.",Toast.LENGTH_LONG).show();
+                        Toast.makeText(host,"KARY Browser "+available.name+" 업데이트가 있습니다. 앱 정보에서 확인하세요.",Toast.LENGTH_LONG).show();
                 });
             }catch(Exception e){ui(()->finish("업데이트 확인 실패: "+friendly(e)));}
         });
