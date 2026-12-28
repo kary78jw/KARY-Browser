@@ -255,7 +255,7 @@ public class MainActivity extends Activity {
       private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
       private final Path main=new Path(),edge=new Path(),tip=new Path(),base=new Path();
       ShieldControl(){super(MainActivity.this);
-        main.moveTo(97,131);main.lineTo(276,74);main.quadTo(280,73,284,75);main.lineTo(456,138);main.lineTo(312,283);main.lineTo(420,391);main.lineTo(361,436);main.lineTo(236,299);main.lineTo(236,423);main.lineTo(173,383);main.lineTo(173,184);main.lineTo(236,164);main.lineTo(236,272);main.lineTo(358,156);main.lineTo(276,127);main.lineTo(146,173);main.lineTo(146,394);main.quadTo(97,343,97,277);main.close();
+        main.moveTo(97,131);main.lineTo(276,74);main.quadTo(280,73,284,75);main.lineTo(456,138);main.lineTo(312,283);main.lineTo(434,405);main.lineTo(375,450);main.lineTo(236,299);main.lineTo(236,423);main.lineTo(173,383);main.lineTo(173,184);main.lineTo(236,164);main.lineTo(236,272);main.lineTo(358,156);main.lineTo(276,127);main.lineTo(146,173);main.lineTo(146,394);main.quadTo(97,343,97,277);main.close();
         edge.moveTo(456,138);edge.lineTo(456,274);edge.quadTo(456,337,420,391);edge.lineTo(361,436);edge.lineTo(343,405);edge.lineTo(384,369);edge.quadTo(408,329,408,274);edge.lineTo(408,186);edge.close();
         tip.moveTo(146,355);tip.lineTo(173,382);tip.lineTo(173,420);tip.lineTo(146,394);tip.close();
         base.moveTo(173,382);base.lineTo(276,448);base.lineTo(343,405);base.lineTo(361,436);base.lineTo(276,489);base.lineTo(173,420);base.close();
