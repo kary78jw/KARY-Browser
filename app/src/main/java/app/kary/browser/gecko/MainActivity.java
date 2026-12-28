@@ -855,8 +855,6 @@ public class MainActivity extends Activity {
     private void settings(){
       LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생"};
       TextView homeSetting=sheetText("홈페이지\n"+homeUrl,15,INK);homeSetting.setMaxLines(2);homeSetting.setEllipsize(android.text.TextUtils.TruncateAt.END);homeSetting.setBackground(rounded(PANEL,13));homeSetting.setOnClickListener(v->homepageSettings(homeSetting));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,dp(64));hp.bottomMargin=dp(8);list.addView(homeSetting,hp);
-      LinearLayout.LayoutParams update=new LinearLayout.LayoutParams(-1,dp(52));update.bottomMargin=dp(6);
-      list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),update);
       Switch[] switches=new Switch[2];settingSwitches=switches;
       for(int i=0;i<2;i++){
         final int n=i;Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);
@@ -864,6 +862,8 @@ public class MainActivity extends Activity {
         switches[i]=sw;refreshSettingSwitch(i);sw.setOnCheckedChangeListener((button,checked)->requestExtensionSetting(n,checked));
         list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
       }
+      LinearLayout.LayoutParams update=new LinearLayout.LayoutParams(-1,dp(52));update.topMargin=dp(8);
+      list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),update);
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
       showSheet(d);
     }
