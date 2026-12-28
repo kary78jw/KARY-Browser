@@ -1,7 +1,7 @@
 # KARY Browser 2.0 — GeckoView
 A separate, native Android browser; the original WebView version is not overwritten.
 
-- Package: `app.kary.browser.gecko`, version 2.0.9, ARM64 (Galaxy S23 and similar Android devices).
+- Package: `app.kary.browser.gecko`, version 2.0.10, ARM64 (Galaxy S23 and similar Android devices).
 - Actual Mozilla GeckoView 162.0.20261218144139, not Android WebView.
 - uBlock Origin 1.78.2, bundled from Mozilla Add-ons, default on.
 - Video Background Play Fix 1.8.1, bundled from Mozilla Add-ons, default on.
@@ -125,5 +125,16 @@ The updated app Java classes were compiled against Android API 35 and existing G
 ### Delivery 2.0.9 verification
 Verified Java compilation against Android API 35 and the GeckoView APIs present in the real 2.0.8 package (including saveAsPdf), DEX merge, versionCode 10, same release signing certificate, package verification, original engine/add-on bytes, 30 update policy checks, 19 offline archive checks, 5 browser rule checks, 6 automation tests, GitHub workflow YAML/shell syntax and generated release manifest. The APK retains the previous GeckoView engine rather than fetching a new one in this restricted build environment. Full Gradle/Actions remote execution and physical Android device offline/installation testing have not been performed. Actual GitHub distribution remains unconnected.
 
+## 2.0.10 — 탭 연결 및 HTML 원본 저장
+- 탭 선택 시 GeckoView를 분리·재부착하지 않고 이미 열린 GeckoSession의 표시 연결만 전환합니다. 동일 탭은 그대로 유지하며 탭 선택과 확장 설정 완료 시 자동 reload를 하지 않습니다. 수동 새로고침은 유지됩니다.
+- 탭 카드의 제목·미리보기·주소 영역에서 해당 세션을 선택하며, 현재 탭을 닫으면 인접 탭을 선택합니다.
+- 새 오프라인 저장은 현재 문서의 HTML, CSS 및 가능한 이미지/폰트 리소스를 한 HTML 파일로 저장합니다. PDF를 새로 저장하지 않습니다. 기존 PDF 저장본은 호환성을 위해 읽기만 지원합니다.
+- 저장한 페이지 세부 메뉴에서 **오프라인으로 보기**, **온라인으로 보기**, 삭제를 선택할 수 있습니다. 온라인으로 보기는 명시적으로 원래 주소를 엽니다.
+- HTML 저장본 뷰어는 JavaScript, 외부 네트워크, 앱 파일 접근, 폼 전송을 차단합니다. 로그인 세션, 영상 스트리밍, 동적 기능, 프레임 및 접근 불가한 외부 리소스는 저장하지 못할 수 있습니다. 리소스 누락은 저장 알림/뷰어에 표시합니다. 앱/OS가 종료하여 세션이 소멸하면 실제 웹페이지 재연결이 필요합니다.
+- GitHub 업데이트 채널 기본값을 `https://github.com/kary78jw/KARY-Browser/releases/latest/download/update.json`으로 등록했습니다. 공개 Release와 암호화 서명 비밀 설정이 완료되기 전에는 다운로드할 새 릴리스가 없습니다.
+
+### Delivery 2.0.10 verification
+Compiled Java against the exact Mozilla GeckoView 162.0.20261218144139 AAR and Android 37.2 SDK; merged the updated app DEX with the original verified engine package (no duplicate DEX classes), kept 16 original native/engine assets byte-identical, verified all bundled extension files, APK versionCode 11, aligned APK and original signing certificate. Host checks: 5 browser rules, 30 update policy, 24 offline archive, 6 session binding and 6 release automation tests. The HTML extraction fixture verifies DOM/style/image preservation and removal of script, password and form actions. Full Gradle build was blocked by plugin resolution in the current environment; physical Galaxy device testing and a successful GitHub Actions release are not yet verified.
+
 ## Initial GitHub repository asset transfer
-For this first GitHub upload only, the binary assets are bundled losslessly in `release/initial-binary-assets.zip`. Before local builds, run `python3 tools/restore_initial_assets.py` from the repository root. The release workflow restores and verifies these assets automatically, commits the expanded assets on the first successful release and removes the transfer archive. No signing key is included.
+The first repository import uses `release/initial-binary-assets.zip` for the original binary resources. Run `python3 tools/restore_initial_assets.py` before local builds; the release workflow restores and validates these assets automatically. The successful first build commits the expanded resources and removes the transfer archive. No signing key is included.

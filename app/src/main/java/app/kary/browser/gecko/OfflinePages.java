@@ -10,6 +10,8 @@ import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
+import android.webkit.*;
+import java.nio.charset.StandardCharsets;
 import org.mozilla.geckoview.GeckoSession;
 import java.io.*;
 import java.text.DateFormat;
@@ -18,23 +20,24 @@ import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
-/** Gecko print snapshots, stored and displayed without a network-dependent WebView. */
+/** App-private original HTML snapshots and read-only legacy PDF viewer. */
 final class OfflinePages {
     private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff142326,MUTED=0xff637478;
     private static final int MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private final Activity host;
     private final OfflineArchive archive;
     private final Consumer<String> openOriginal;
+    private final OfflineCapture capture;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
-    private boolean closed,busy,waitingForPdf,suppressReturn;
+    private boolean closed,busy,suppressReturn;
     private int generation;
     private Dialog listing,reading;
     private SavedAdapter savedAdapter;
     private TextView empty;
     private ReaderSession reader;
-    OfflinePages(Activity host,Consumer<String> openOriginal){
-        this.host=host;this.openOriginal=openOriginal;
+    OfflinePages(Activity host,Consumer<String> openOriginal,OfflineCapture capture){
+        this.host=host;this.openOriginal=openOriginal;this.capture=capture;
         archive=new OfflineArchive(new File(host.getFilesDir(),"offline_pages"));
         io.execute(archive::cleanup);
     }
@@ -73,37 +76,19 @@ final class OfflinePages {
     void save(GeckoSession session,String title,String url,BooleanSupplier stillCurrent){
         if(closed||busy){toast("페이지 저장 중입니다.");return;}
         if(session==null||!session.isOpen()||!BrowserRules.webUrl(url)){toast("저장할 웹페이지를 먼저 열어 주세요.");return;}
-        busy=true;waitingForPdf=true;int token=++generation;
-        toast("현재 페이지 저장 중…");
-        // A failed or excessively slow engine response must not leave the save action locked.
-        handler.postDelayed(()->{
-            if(!closed&&token==generation&&waitingForPdf){waitingForPdf=false;busy=false;generation++;toast("페이지 저장 응답이 지연되었습니다. 다시 시도해 주세요.");}
-        },90000);
-        try{
-            session.saveAsPdf().accept(stream->{
-                if(closed){closeStream(stream);return;}
-                host.runOnUiThread(()->receivePdf(stream,title,url,stillCurrent,token));
-            },error->ui(()->failWaiting(token,"페이지 저장에 실패했습니다.")));
-        }catch(RuntimeException e){failWaiting(token,"현재 페이지는 저장할 수 없습니다.");}
-    }
-    private void failWaiting(int token,String message){
-        if(token!=generation||!waitingForPdf)return;
-        waitingForPdf=false;busy=false;toast(message);
-    }
-    private static void closeStream(InputStream in){if(in!=null)try{in.close();}catch(IOException ignored){}}
-    private void receivePdf(InputStream stream,String title,String url,BooleanSupplier stillCurrent,int token){
-        if(closed||token!=generation||!waitingForPdf){closeStream(stream);return;}
-        waitingForPdf=false;
-        if(stream==null||!stillCurrent.getAsBoolean()){closeStream(stream);busy=false;toast("저장 중 페이지가 변경되었습니다. 다시 시도해 주세요.");return;}
-        try{
-            io.execute(()->{
-                try(InputStream in=stream){
-                    OfflineArchive.Entry e=archive.save(in,title,url,System.currentTimeMillis(),OfflinePages::inspectPdf);
-                    makeThumbnail(e);
-                    ui(()->{busy=false;toast("오프라인 저장 완료 · "+e.pages+"쪽");refreshList();});
-                }catch(Exception ex){ui(()->{busy=false;toast("페이지 저장 실패: "+errorMessage(ex));});}
-            });
-        }catch(RejectedExecutionException ex){closeStream(stream);busy=false;}
+        busy=true;int token=++generation;toast("현재 페이지 원본 HTML 저장 중…");
+        capture.request(session,url,result->{
+            if(closed||token!=generation)return;
+            if(!stillCurrent.getAsBoolean()){busy=false;toast("저장 중 페이지가 변경되었습니다. 다시 시도해 주세요.");return;}
+            try{
+                io.execute(()->{
+                    try(InputStream in=new ByteArrayInputStream(result.html.getBytes(StandardCharsets.UTF_8))){
+                        OfflineArchive.Entry e=archive.saveHtml(in,title,url,System.currentTimeMillis(),result.missing);
+                        ui(()->{busy=false;toast(e.missing==0?"원본 HTML 오프라인 저장 완료":"HTML 저장 완료 · 일부 외부 리소스는 제외되었습니다.");refreshList();});
+                    }catch(Exception ex){ui(()->{busy=false;toast("페이지 저장 실패: "+errorMessage(ex));});}
+                });
+            }catch(RejectedExecutionException ex){busy=false;}
+        },message->{if(!closed&&token==generation){busy=false;toast(message);}});
     }
     private static String errorMessage(Exception ex){
         String s=ex.getMessage();return s==null||s.isEmpty()?"저장본을 만들 수 없습니다.":s.length()>120?s.substring(0,120):s;
@@ -111,26 +96,6 @@ final class OfflinePages {
     private static PdfRenderer renderer(File file)throws IOException{
         ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
         try{return new PdfRenderer(fd);}catch(IOException|RuntimeException e){fd.close();throw e;}
-    }
-    private static int inspectPdf(File file)throws Exception{
-        try(PdfRenderer r=renderer(file)){
-            int n=r.getPageCount();
-            if(n>0)try(PdfRenderer.Page page=r.openPage(0)){
-                if(page.getWidth()<=0||page.getHeight()<=0)throw new IOException("페이지 크기가 올바르지 않습니다.");
-            }
-            return n;
-        }
-    }
-    private void makeThumbnail(OfflineArchive.Entry e){
-        File target=archive.thumb(e),temp=new File(target.getParentFile(),target.getName()+".part");
-        try(PdfRenderer r=renderer(archive.pdf(e));PdfRenderer.Page p=r.openPage(0)){
-            Bitmap b=renderBitmap(p,180,220,180*220);
-            try(FileOutputStream out=new FileOutputStream(temp)){
-                if(!b.compress(Bitmap.CompressFormat.JPEG,82,out))throw new IOException("thumbnail");
-                out.getFD().sync();
-            }finally{b.recycle();}
-            if(!temp.renameTo(target))temp.delete();
-        }catch(Exception | OutOfMemoryError ignored){temp.delete();}
     }
     private static Bitmap renderBitmap(PdfRenderer.Page p,int maxWidth,int maxHeight,int maxPixels){
         float pw=p.getWidth(),ph=p.getHeight();
@@ -178,7 +143,7 @@ final class OfflinePages {
             }).show();
     }
     private void actions(OfflineArchive.Entry e){
-        new AlertDialog.Builder(host).setTitle(e.title).setItems(new String[]{"오프라인으로 열기","원본 페이지 열기","삭제"},(d,n)->{
+        new AlertDialog.Builder(host).setTitle(e.title).setItems(new String[]{"오프라인으로 보기","온라인으로 보기","삭제"},(d,n)->{
             if(n==0)showReader(e);else if(n==1)original(e);else delete(e);
         }).show();
     }
@@ -202,7 +167,7 @@ final class OfflinePages {
             TextView title=text(e.title,15,INK);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
             String domain=Uri.parse(e.url).getHost();TextView from=text(domain==null?e.url:domain,12,MUTED);from.setSingleLine(true);from.setEllipsize(TextUtils.TruncateAt.END);labels.addView(from);
             String date=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(e.created));
-            TextView detail=text(date+" · "+android.text.format.Formatter.formatFileSize(host,e.size)+" · "+e.pages+"쪽",11,MUTED);detail.setMaxLines(2);labels.addView(detail);
+            TextView detail=text(date+" · "+android.text.format.Formatter.formatFileSize(host,e.size)+" · "+(e.html?"HTML":e.pages+"쪽 PDF"),11,MUTED);detail.setMaxLines(2);labels.addView(detail);
             TextView more=text("⋮",24,INK);more.setGravity(Gravity.CENTER);more.setContentDescription("저장한 페이지 메뉴");more.setOnClickListener(v->actions(e));
             r.addView(more,new LinearLayout.LayoutParams(dp(42),dp(50)));
             r.setOnClickListener(v->showReader(e));r.setOnLongClickListener(v->{actions(e);return true;});
@@ -214,12 +179,13 @@ final class OfflinePages {
         LinearLayout screen=column();screen.setBackgroundColor(PANEL);Dialog d=fullDialog(screen);reading=d;
         LinearLayout h=header(screen);h.addView(control("‹","저장한 페이지 목록으로",d::dismiss),new LinearLayout.LayoutParams(dp(44),dp(44)));
         addHeading(h,e.title);
-        TextView original=text("원본",13,MINT_INK);original.setGravity(Gravity.CENTER);original.setBackground(rounded(MINT,12));
-        original.setOnClickListener(v->original(e));original.setContentDescription("인터넷에서 원본 페이지 열기");
+        TextView original=text("온라인",13,MINT_INK);original.setGravity(Gravity.CENTER);original.setBackground(rounded(MINT,12));
+        original.setOnClickListener(v->original(e));original.setContentDescription("온라인으로 보기");
         h.addView(original,new LinearLayout.LayoutParams(dp(53),dp(40)));
-        TextView offline=text("오프라인 저장본 · "+e.pages+"쪽",12,MINT_INK);offline.setPadding(dp(14),0,dp(14),0);
+        TextView offline=text(e.html?"오프라인 HTML 저장본"+(e.missing>0?" · 일부 리소스 제외":""):"기존 PDF 저장본 · "+e.pages+"쪽",12,MINT_INK);offline.setPadding(dp(14),0,dp(14),0);
         offline.setBackgroundColor(0xffe5faf5);screen.addView(offline,new LinearLayout.LayoutParams(-1,dp(35)));
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        if(e.html){showHtml(d,body,e);return;}
         ListView list=new ListView(host);list.setPadding(dp(8),dp(8),dp(8),dp(8));list.setClipToPadding(false);
         list.setDivider(new android.graphics.drawable.ColorDrawable(PANEL));list.setDividerHeight(dp(8));list.setSelector(android.R.color.transparent);
         body.addView(list,new FrameLayout.LayoutParams(-1,-1));
@@ -227,6 +193,32 @@ final class OfflinePages {
         ReaderSession session=new ReaderSession(e,list,status);reader=session;
         d.setOnDismissListener(v->{session.close();if(reading==d){reading=null;reader=null;}});
         showFull(d);session.open();
+    }
+    @SuppressWarnings("deprecation")
+    private void showHtml(Dialog d,FrameLayout body,OfflineArchive.Entry e){
+        WebView web=new WebView(host);WebSettings settings=web.getSettings();
+        settings.setJavaScriptEnabled(false);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return true;}
+            @Override public boolean shouldOverrideUrlLoading(WebView view,String url){return true;}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest req){
+                if(req.getUrl()!=null&&"data".equals(req.getUrl().getScheme()))return null;
+                return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
+            }
+        });
+        body.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        TextView status=text("저장본을 여는 중…",15,MUTED);status.setGravity(Gravity.CENTER);body.addView(status,new FrameLayout.LayoutParams(-1,-1));
+        d.setOnDismissListener(v->{web.stopLoading();body.removeView(web);web.destroy();if(reading==d)reading=null;});
+        showFull(d);
+        io.execute(()->{
+            try{
+                File file=archive.html(e);if(!OfflineArchive.isHtml(file)||file.length()!=e.size)throw new IOException("HTML 저장본이 손상되었습니다.");
+                String html=new String(java.nio.file.Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8);
+                ui(()->{if(reading==d){status.setVisibility(View.GONE);web.loadDataWithBaseURL("https://offline.invalid/",html,"text/html","UTF-8",null);}});
+            }catch(Exception ex){ui(()->{if(reading==d)status.setText("저장본을 열 수 없습니다.\n"+errorMessage(ex));});}
+        });
     }
     private final class ReaderSession{
         final OfflineArchive.Entry entry;final ListView list;final TextView status;

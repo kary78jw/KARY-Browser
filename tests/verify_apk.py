@@ -9,7 +9,7 @@ with ZipFile(sys.argv[1]) as z:
     names=set(z.namelist())
     for name in ('assets/omni.ja','lib/arm64-v8a/libxul.so','lib/arm64-v8a/libmozglue.so','classes.dex'):
         assert name in names, 'missing '+name
-    for extension in ('ublock','background-play'):
+    for extension in ('ublock','background-play','offline-capture'):
         files=[p for p in (root/extension).rglob('*') if p.is_file()]
         for p in files:
             n='assets/'+p.relative_to(root).as_posix()

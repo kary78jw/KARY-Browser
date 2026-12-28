@@ -31,6 +31,17 @@ public class OfflineArchiveTest {
             reject(a,"%PDF-1.7\nx","https://example.org",f->{throw new IOException("invalid PDF");});
             check(!OfflineArchive.validId("../file"));
             check(a.delete(e)&&a.list().size()==1&&!a.pdf(e).exists());
+            String html="<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"></head><body>한글 원본</body></html>";
+            OfflineArchive.Entry h;
+            try(InputStream in=stream(html)){h=a.saveHtml(in,"원본","https://example.org/html",789,2);}
+            check(h.html&&h.pages==0&&h.missing==2&&OfflineArchive.isHtml(a.html(h)));
+            check(!a.pdf(h).exists()&&Files.readString(a.html(h).toPath()).equals(html));
+            OfflineArchive.Entry restored=new OfflineArchive(dir).list().get(0);
+            check(restored.html&&restored.url.equals("https://example.org/html")&&restored.missing==2);
+            int before=a.list().size();boolean denied=false;
+            try(InputStream in=stream("not HTML")){a.saveHtml(in,"bad","https://example.org",1,0);}catch(IOException ex){denied=true;}
+            check(denied&&a.list().size()==before);
+            check(a.delete(h)&&!a.html(h).exists()&&a.list().size()==1);
             check(Arrays.stream(dir.listFiles()).noneMatch(f->f.getName().endsWith(".part")));
             System.out.println(cases+" offline archive checks passed");
         }finally{for(File f:dir.listFiles())f.delete();dir.delete();}

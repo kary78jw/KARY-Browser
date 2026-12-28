@@ -4,17 +4,18 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** App-private, self-contained PDF snapshots with an atomic metadata commit. */
+/** App-private HTML snapshots with atomic metadata; legacy PDF files remain readable. */
 final class OfflineArchive {
     static final long MAX_PDF_BYTES=128L*1024*1024;
     static final int MAX_PAGES=1000;
+    static final long MAX_HTML_BYTES=32L*1024*1024;
     private static final long RESERVED_BYTES=16L*1024*1024;
     private final File directory;
     interface Inspector { int inspect(File file)throws Exception; }
     static final class Entry {
-        final String id,title,url;final long created,size;final int pages;
-        Entry(String id,String title,String url,long created,long size,int pages){
-            this.id=id;this.title=title;this.url=url;this.created=created;this.size=size;this.pages=pages;
+        final String id,title,url;final long created,size;final int pages,missing;final boolean html;
+        Entry(String id,String title,String url,long created,long size,int pages,boolean html,int missing){
+            this.id=id;this.title=title;this.url=url;this.created=created;this.size=size;this.pages=pages;this.html=html;this.missing=missing;
         }
     }
     OfflineArchive(File directory){this.directory=directory;}
@@ -24,17 +25,26 @@ final class OfflineArchive {
         return new File(directory,id+suffix);
     }
     File pdf(Entry e){return child(e.id,".pdf");}
+    File html(Entry e){return child(e.id,".html");}
+    File data(Entry e){return e.html?html(e):pdf(e);}
     File thumb(Entry e){return child(e.id,".jpg");}
     private static String bounded(String text,int size){return text==null?"":text.length()<=size?text:text.substring(0,size);}
     private void createDir()throws IOException{
         if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("저장 폴더를 만들 수 없습니다.");
     }
     synchronized Entry save(InputStream input,String title,String url,long created,Inspector inspector)throws Exception{
+        return saveInternal(input,title,url,created,inspector,false,0);
+    }
+    synchronized Entry saveHtml(InputStream input,String title,String url,long created,int missing)throws Exception{
+        return saveInternal(input,title,url,created,null,true,Math.max(0,missing));
+    }
+    private Entry saveInternal(InputStream input,String title,String url,long created,Inspector inspector,boolean html,int missing)throws Exception{
         if(input==null)throw new IOException("페이지 저장 데이터가 없습니다.");
         if(!BrowserRules.webUrl(url)||url.length()>8192)throw new IOException("웹페이지 주소가 올바르지 않습니다.");
         createDir();
         String id=UUID.randomUUID().toString().replace("-","");
-        File partial=child(id,".pdf.part"),target=child(id,".pdf"),meta=child(id,".meta"),metaPart=child(id,".meta.part");
+        String suffix=html?".html":".pdf";
+        File partial=child(id,suffix+".part"),target=child(id,suffix),meta=child(id,".meta"),metaPart=child(id,".meta.part");
         boolean committed=false;
         long total=0;
         try{
@@ -44,21 +54,23 @@ final class OfflineArchive {
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("저장이 취소되었습니다.");
                     if(n==0)continue;
                     total+=n;
-                    if(total>MAX_PDF_BYTES)throw new IOException("페이지 저장 한도(128 MiB)를 초과했습니다.");
+                    if(total>(html?MAX_HTML_BYTES:MAX_PDF_BYTES))throw new IOException("페이지 저장 크기 한도를 초과했습니다.");
                     if(directory.getUsableSpace()<RESERVED_BYTES)throw new IOException("기기 저장 공간이 부족합니다.");
                     out.write(buf,0,n);
                 }
                 out.getFD().sync();
             }
-            if(!isPdf(partial))throw new IOException("올바른 PDF 저장본이 아닙니다.");
-            int pages=inspector.inspect(partial);
-            if(pages<1||pages>MAX_PAGES)throw new IOException("열 수 없거나 페이지 수가 너무 많습니다.");
+            int pages=0;
+            if(html){if(!isHtml(partial))throw new IOException("올바른 HTML 저장본이 아닙니다.");}
+            else{if(!isPdf(partial))throw new IOException("올바른 PDF 저장본이 아닙니다.");pages=inspector.inspect(partial);
+            if(pages<1||pages>MAX_PAGES)throw new IOException("열 수 없거나 페이지 수가 너무 많습니다.");}
             if(!partial.renameTo(target))throw new IOException("페이지 파일 저장에 실패했습니다.");
             String name=bounded(title,300).trim();if(name.isEmpty())name=bounded(url,300);
-            Entry e=new Entry(id,name,url,created,total,pages);
+            Entry e=new Entry(id,name,url,created,total,pages,html,missing);
             Properties props=new Properties();props.setProperty("id",id);props.setProperty("title",name);
             props.setProperty("url",url);props.setProperty("created",Long.toString(created));
             props.setProperty("size",Long.toString(total));props.setProperty("pages",Integer.toString(pages));
+            props.setProperty("format",html?"html":"pdf");props.setProperty("missing",Integer.toString(missing));
             try(FileOutputStream out=new FileOutputStream(metaPart)){
                 Writer w=new OutputStreamWriter(out,StandardCharsets.UTF_8);props.store(w,"KARY offline page");w.flush();out.getFD().sync();
             }
@@ -75,6 +87,13 @@ final class OfflineArchive {
             return in.read()=='%'&&in.read()=='P'&&in.read()=='D'&&in.read()=='F'&&in.read()=='-';
         }catch(IOException e){return false;}
     }
+    static boolean isHtml(File file){
+        if(!file.isFile()||file.length()<16||file.length()>MAX_HTML_BYTES)return false;
+        try(InputStream in=new FileInputStream(file)){
+            byte[] prefix=new byte[15];int count=in.read(prefix);
+            return count==15&&"<!DOCTYPE html>".equalsIgnoreCase(new String(prefix,StandardCharsets.US_ASCII));
+        }catch(IOException e){return false;}
+    }
     synchronized List<Entry> list(){
         File[] files=directory.listFiles();ArrayList<Entry> result=new ArrayList<>();
         if(files==null)return result;
@@ -86,17 +105,19 @@ final class OfflineArchive {
                 if(!id.equals(p.getProperty("id")))continue;
                 String url=p.getProperty("url",""),title=p.getProperty("title","");
                 long created=Long.parseLong(p.getProperty("created")),size=Long.parseLong(p.getProperty("size"));
-                int pages=Integer.parseInt(p.getProperty("pages"));
-                File pdf=child(id,".pdf");
-                if(!BrowserRules.webUrl(url)||url.length()>8192||size!=pdf.length()||!isPdf(pdf)||pages<1||pages>MAX_PAGES)continue;
-                result.add(new Entry(id,title.isEmpty()?url:title,url,created,size,pages));
+                int pages=Integer.parseInt(p.getProperty("pages"));boolean html="html".equals(p.getProperty("format","pdf"));
+                int missing=Math.max(0,Integer.parseInt(p.getProperty("missing","0")));
+                File data=child(id,html?".html":".pdf");
+                if(!BrowserRules.webUrl(url)||url.length()>8192||size!=data.length())continue;
+                if(html?(!isHtml(data)||pages!=0):(!isPdf(data)||pages<1||pages>MAX_PAGES))continue;
+                result.add(new Entry(id,title.isEmpty()?url:title,url,created,size,pages,html,missing));
             }catch(Exception ignored){}
         }
         result.sort((a,b)->Long.compare(b.created,a.created));return result;
     }
     synchronized boolean delete(Entry entry){
-        File pdf=pdf(entry);
-        if(pdf.exists()&&!pdf.delete())return false;
+        File data=data(entry);
+        if(data.exists()&&!data.delete())return false;
         child(entry.id,".meta").delete();thumb(entry).delete();return true;
     }
     synchronized void cleanup(){
@@ -107,8 +128,8 @@ final class OfflineArchive {
             if(dot<0||file.lastModified()>cutoff)continue;
             String id=n.substring(0,dot);if(!validId(id))continue;
             if(n.endsWith(".part"))file.delete();
-            else if((n.endsWith(".pdf")||n.endsWith(".jpg"))&&!child(id,".meta").exists())file.delete();
-            else if(n.endsWith(".meta")&&!child(id,".pdf").exists())file.delete();
+            else if((n.endsWith(".pdf")||n.endsWith(".html")||n.endsWith(".jpg"))&&!child(id,".meta").exists())file.delete();
+            else if(n.endsWith(".meta")&&!child(id,".pdf").exists()&&!child(id,".html").exists())file.delete();
         }
     }
 }

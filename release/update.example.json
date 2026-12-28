@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "packageName": "app.kary.browser.gecko",
-  "versionCode": 10,
-  "versionName": "2.0.9",
+  "versionCode": 11,
+  "versionName": "2.0.10",
   "apkUrl": "https://example.invalid/KARY-Browser-Gecko.apk",
-  "sha256": "eb68fa3bb1478c7f443d68f02a12ebac8ed9e322c2815b1c0f3e6f8a408dafbf",
-  "sizeBytes": 102884795,
+  "sha256": "5f8344973d9c25d6776a9bf3867c590dc70fcc3abce8e8ff262da6edd633d5e7",
+  "sizeBytes": 102876764,
   "components": {
     "geckoView": "162.0.20261218144139",
     "uBlockOrigin": "1.78.2",
     "videoBackgroundPlayFix": "1.8.1"
   },
-  "releaseNotes": "2.0.9 오프라인 저장 및 자동 빌드·배포 준비"
+  "releaseNotes": "2.0.10 탭 연결 유지·자동 새로고침 제거·HTML 원본 오프라인 저장·온라인으로 보기"
 }

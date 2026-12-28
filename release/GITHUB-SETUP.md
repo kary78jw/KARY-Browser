@@ -14,8 +14,8 @@ bash tools/register_github_secrets.sh OWNER/REPO /path/to/extracted-signing-back
 
 ## 최초 게시
 1. GitHub Actions → **KARY stable engine build and release** → Run workflow를 누릅니다.
-2. 2.0.9를 그대로 첫 배포하려면 `refresh_components=false`, `force_release=false`로 실행합니다.
-3. 성공 시 `v2.0.9` 릴리스에 서명된 APK, update.json, 해당 소스 ZIP이 공개됩니다. 실패 시 최신 공개 릴리스는 유지됩니다.
+2. 2.0.10을 그대로 첫 배포하려면 `refresh_components=false`, `force_release=false`로 실행합니다.
+3. 성공 시 `v2.0.10` 릴리스에 서명된 APK, update.json, 해당 소스 ZIP이 공개됩니다. 실패 시 최신 공개 릴리스는 유지됩니다.
 4. 설치된 KARY에서 설정 → 업데이트 관리 → 배포 주소에 `OWNER/REPO` 또는 저장소 HTTPS 주소를 입력하여 저장합니다. 앱은 `https://github.com/OWNER/REPO/releases/latest/download/update.json`으로 자동 변환합니다. 새 CI 빌드 APK에는 그 저장소의 채널 주소도 기본값으로 들어갑니다.
 
 ## 반복 자동화
