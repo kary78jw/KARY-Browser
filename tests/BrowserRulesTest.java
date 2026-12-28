@@ -21,6 +21,9 @@ final class BrowserRulesTest {
   if (!BrowserRules.siteName("https://m.youtube.com/watch?v=123","video title").equals("유튜브")) throw new AssertionError("YouTube site");
   if (!BrowserRules.articleTitle("원본 글 제목","네이버","https://m.naver.com/news/123").equals("원본 글 제목")) throw new AssertionError("article title");
   if (!BrowserRules.articleTitle("","https://www.example.com/x","https://www.example.com/x").equals("Example")) throw new AssertionError("saved title fallback");
-  System.out.println("BrowserRules: 20 assertions passed");
+  if (!BrowserRules.bookmarkName("내 영상","https://m.youtube.com/watch?v=123","video title").equals("내 영상")) throw new AssertionError("custom bookmark name");
+  if (!BrowserRules.bookmarkName("  ","https://m.naver.com/","page title").equals("네이버")) throw new AssertionError("legacy bookmark name");
+  if (!BrowserRules.bookmarkName(" 내 자료 ","https://example.com/","Example").equals("내 자료")) throw new AssertionError("trim bookmark name");
+  System.out.println("BrowserRules: 23 assertions passed");
  }
 }

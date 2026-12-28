@@ -510,14 +510,77 @@ public class MainActivity extends Activity {
       }else{record(bookmarks,"bookmarks",active);toast("북마크 저장");}
       updateBookmarkButton();
     }
+    private String bookmarkLabel(JSONObject item){
+      return BrowserRules.bookmarkName(item.optString("custom_name",""),item.optString("url"),item.optString("title"));
+    }
+    private JSONObject findBookmark(String url){
+      for(int i=bookmarks.length()-1;i>=0;i--){JSONObject item=bookmarks.optJSONObject(i);if(item!=null&&url.equals(item.optString("url")))return item;}
+      return null;
+    }
+    private void saveBookmarkChanges(){
+      prefs.edit().putString("bookmarks",bookmarks.toString()).apply();updateBookmarkButton();
+    }
+    private void editBookmarkName(String url,Runnable refresh){
+      JSONObject item=findBookmark(url);if(item==null)return;
+      LinearLayout body=column();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+      EditText input=new EditText(this);input.setSingleLine(true);input.setTextSize(16);input.setHint("북마크 이름");
+      input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+      input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
+      input.setText(bookmarkLabel(item));input.selectAll();body.addView(input,new LinearLayout.LayoutParams(-1,dp(54)));
+      AlertDialog editor=new AlertDialog.Builder(this).setTitle("북마크 이름 수정").setView(body)
+        .setNegativeButton("취소",null).setPositiveButton("저장",null).create();
+      editor.setOnShowListener(v->{
+        input.requestFocus();
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+          String name=input.getText().toString().trim();
+          if(name.isEmpty()){input.setError("이름을 입력해 주세요.");return;}
+          JSONObject current=findBookmark(url);if(current==null){editor.dismiss();refresh.run();return;}
+          try{current.put("custom_name",name);saveBookmarkChanges();editor.dismiss();refresh.run();toast("북마크 이름을 수정했습니다.");}
+          catch(JSONException e){input.setError("이름을 저장하지 못했습니다.");}
+        });
+      });
+      if(editor.getWindow()!=null)editor.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+      editor.show();
+    }
+    private void bookmarkActions(String url,Runnable refresh){
+      JSONObject item=findBookmark(url);if(item==null)return;
+      new AlertDialog.Builder(this).setTitle(bookmarkLabel(item)).setItems(new String[]{"이름 수정","삭제"},(d,which)->{
+        if(which==0){editBookmarkName(url,refresh);return;}
+        JSONObject current=findBookmark(url);if(current==null)return;
+        new AlertDialog.Builder(this).setTitle("북마크 삭제").setMessage(bookmarkLabel(current)+"\n이 북마크를 삭제할까요?")
+          .setNegativeButton("취소",null).setPositiveButton("삭제",(confirm,w)->{
+            for(int i=bookmarks.length()-1;i>=0;i--){JSONObject entry=bookmarks.optJSONObject(i);if(entry!=null&&url.equals(entry.optString("url")))bookmarks.remove(i);}
+            saveBookmarkChanges();refresh.run();toast("북마크를 삭제했습니다.");
+          }).show();
+      }).show();
+    }
+    private void renderBookmarks(LinearLayout list,Dialog dialog){
+      list.removeAllViews();
+      if(bookmarks.length()==0){list.addView(sheetText("저장된 북마크가 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));return;}
+      Runnable refresh=()->{if(dialog.isShowing())renderBookmarks(list,dialog);};
+      for(int i=bookmarks.length()-1;i>=0;i--){
+        JSONObject item=bookmarks.optJSONObject(i);if(item==null)continue;
+        String url=item.optString("url"),name=bookmarkLabel(item);if(!BrowserRules.webUrl(url))continue;
+        LinearLayout line=row();list.addView(line,new LinearLayout.LayoutParams(-1,dp(54)));
+        TextView label=sheetText(name,15,INK);label.setMaxLines(2);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        line.addView(label,new LinearLayout.LayoutParams(0,-1,1));label.setOnClickListener(v->{dialog.dismiss();go(url);});
+        label.setOnLongClickListener(v->{bookmarkActions(url,refresh);return true;});
+        TextView more=text("⋮",24,MUTED);more.setContentDescription(name+" 북마크 관리");more.setFocusable(true);
+        line.addView(more,new LinearLayout.LayoutParams(dp(48),-1));more.setOnClickListener(v->bookmarkActions(url,refresh));
+      }
+      list.addView(action("모두 지우기",false,()->{
+        new AlertDialog.Builder(this).setTitle("북마크 모두 삭제").setMessage("저장된 북마크를 모두 삭제할까요?")
+          .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->{while(bookmarks.length()>0)bookmarks.remove(0);saveBookmarkChanges();refresh.run();}).show();
+      }),new LinearLayout.LayoutParams(-1,dp(48)));
+    }
     private void items(boolean fav){
-      JSONArray a=fav?bookmarks:history;LinearLayout list=column();
-      TextView clear=fav?null:action("기록 삭제",false,()->{});
-      Dialog d=sheet(fav?"북마크":"방문 기록",list,clear);
-      if(clear!=null){clear.setContentDescription("방문 기록 및 모든 탐색 데이터 삭제");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});}
-      if(a.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
-      for(int i=a.length()-1;i>=0;i--){JSONObject item=a.optJSONObject(i);if(item==null)continue;TextView label=sheetText(fav?BrowserRules.siteName(item.optString("url"),item.optString("title")):item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
-      if(fav&&a.length()>0)list.addView(action("모두 지우기",false,()->{while(a.length()>0)a.remove(0);prefs.edit().putString("bookmarks","[]").apply();updateBookmarkButton();d.dismiss();}),new LinearLayout.LayoutParams(-1,dp(48)));
+      LinearLayout list=column();
+      if(fav){Dialog d=sheet("북마크",list);renderBookmarks(list,d);showSheet(d);return;}
+      TextView clear=action("기록 삭제",false,()->{});
+      Dialog d=sheet("방문 기록",list,clear);
+      clear.setContentDescription("방문 기록 및 모든 탐색 데이터 삭제");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
+      if(history.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
+      for(int i=history.length()-1;i>=0;i--){JSONObject item=history.optJSONObject(i);if(item==null)continue;TextView label=sheetText(item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
       showSheet(d);
     }
     private void confirmBrowsingDataReset(){

@@ -74,6 +74,11 @@ final class BrowserRules {
   String label=java.net.IDN.toUnicode(labels[Math.max(0,i)]);
   return label.isEmpty()?"웹사이트":label.substring(0,1).toUpperCase(Locale.ROOT)+label.substring(1);
  }
+ // A user-defined bookmark name takes precedence even for well-known sites.
+ static String bookmarkName(String custom,String url,String title){
+  String value=custom==null?"":custom.trim();
+  return value.isEmpty()?siteName(url,title):value;
+ }
  static String articleTitle(String captured,String fallback,String url){
   for(String v:new String[]{captured,fallback}){
    String t=v==null?"":v.trim();if(!t.isEmpty()&&!t.equalsIgnoreCase(url)&&!t.equalsIgnoreCase(displayAddress(url))&&!t.matches("(?is)^[a-z][a-z0-9+.-]*://.*"))return t.length()>300?t.substring(0,300):t;
