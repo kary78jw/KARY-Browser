@@ -1,11 +1,14 @@
 {
-  "versionName": "2.0.18",
-  "versionCode": 19,
+  "versionName": "2.0.19",
+  "versionCode": 20,
   "request": "Owner-requested build and deployment",
   "changes": [
-    "Keep selected tablet tab visible during rotation and split-screen resizing",
-    "Rounded minimalist home control",
-    "Refined Shield K with slightly extended lower leg and original colors"
+    "Integrate update management into app information",
+    "Expand compact popups and remove dismiss controls",
+    "Pull to refresh at the top of a page and refresh on explicit tab selection",
+    "Medium-weight address field",
+    "Content-only offline saved page viewer, Back closes viewer and list, online/delete menu only",
+    "Keep individual bookmark management without clear-all"
   ],
   "attempt": 1
 }
