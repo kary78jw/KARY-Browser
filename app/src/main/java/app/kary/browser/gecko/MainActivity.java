@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
       desired[0]=prefs.getBoolean("adblock",true);desired[1]=prefs.getBoolean("background",true);
       history=read("history");bookmarks=read("bookmarks");shortcuts=read("home_shortcuts");String configured=shortcutUrl(prefs.getString("home_url",DEFAULT_HOME_URL));homeUrl=configured.isEmpty()?DEFAULT_HOME_URL:configured;
       if(runtime==null)runtime=GeckoRuntime.create(getApplicationContext(),(GeckoRuntimeSettings)new GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).build());
-      buildUI();restoreTabs();setupExtensions();setupOfflineCapture();updater=new SelfUpdate(this);offlinePages=new OfflinePages(this,this::go,offlineCapture);
+      buildUI();restoreTabs();setupExtensions();setupOfflineCapture();updater=new SelfUpdate(this);offlinePages=new OfflinePages(this,this::openSavedOnline,offlineCapture);
       Uri data=getIntent().getData();if(data!=null&&BrowserRules.webUrl(data.toString()))go(data.toString());
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -317,6 +317,19 @@ public class MainActivity extends Activity {
       }),ap);
       if(index>=0){LinearLayout.LayoutParams del=new LinearLayout.LayoutParams(-1,dp(48));del.topMargin=dp(8);list.addView(action("삭제",false,()->{shortcuts.remove(index);refreshShortcuts();d.dismiss();}),del);}
       showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+    }
+    // Explicitly open saved pages online in a fresh session, never replacing an existing tab.
+    private boolean openSavedOnline(String url){
+      if(closing||!BrowserRules.webUrl(url))return false;
+      if(tabs.size()>=12){toast("최대 12개 탭입니다. 기존 탭을 닫은 후 다시 시도해 주세요.");return false;}
+      handler.post(()->{
+        if(closing)return;
+        if(tabs.size()>=12){toast("최대 12개 탭입니다.");return;}
+        Tab t=createTab(true,false);
+        t.home=false;t.url=url;t.title=url;t.progress=1;
+        select(t);go(url);
+      });
+      return true;
     }
     private void go(String url){if(!BrowserRules.webUrl(url)||active==null)return;if(extBusy[0]||extBusy[1]||captureBusy){active.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}hideKey();Tab t=active;t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;select(t);t.session.loadUri(url);sync();persistTabs();}
     private boolean isHomePage(Tab t){

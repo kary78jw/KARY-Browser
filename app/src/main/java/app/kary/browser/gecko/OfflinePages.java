@@ -18,7 +18,7 @@ import java.text.DateFormat;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** App-private original HTML snapshots and read-only legacy PDF viewer. */
 final class OfflinePages {
@@ -26,7 +26,7 @@ final class OfflinePages {
     private static final int MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private final Activity host;
     private final OfflineArchive archive;
-    private final Consumer<String> openOriginal;
+    private final Predicate<String> openOriginal;
     private final OfflineCapture capture;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -36,7 +36,7 @@ final class OfflinePages {
     private SavedAdapter savedAdapter;
     private TextView empty;
     private ReaderSession reader;
-    OfflinePages(Activity host,Consumer<String> openOriginal,OfflineCapture capture){
+    OfflinePages(Activity host,Predicate<String> openOriginal,OfflineCapture capture){
         this.host=host;this.openOriginal=openOriginal;this.capture=capture;
         archive=new OfflineArchive(new File(host.getFilesDir(),"offline_pages"));
         io.execute(archive::cleanup);
@@ -148,8 +148,8 @@ final class OfflinePages {
         }).show();
     }
     private void original(OfflineArchive.Entry e){
+        if(closed||!BrowserRules.webUrl(e.url)||!openOriginal.test(e.url))return;
         suppressReturn=true;if(reading!=null)reading.dismiss();if(listing!=null)listing.dismiss();
-        if(!closed&&BrowserRules.webUrl(e.url))openOriginal.accept(e.url);
     }
     private final class SavedAdapter extends BaseAdapter{
         List<OfflineArchive.Entry> entries=new ArrayList<>();
@@ -180,7 +180,7 @@ final class OfflinePages {
         LinearLayout h=header(screen);h.addView(control("‹","저장한 페이지 목록으로",d::dismiss),new LinearLayout.LayoutParams(dp(44),dp(44)));
         addHeading(h,e.title);
         TextView original=text("온라인",13,MINT_INK);original.setGravity(Gravity.CENTER);original.setBackground(rounded(MINT,12));
-        original.setOnClickListener(v->original(e));original.setContentDescription("온라인으로 보기");
+        original.setOnClickListener(v->original(e));original.setContentDescription("온라인으로 보기 · 새 탭");
         h.addView(original,new LinearLayout.LayoutParams(dp(53),dp(40)));
         TextView offline=text(e.html?"오프라인 HTML 저장본"+(e.missing>0?" · 일부 리소스 제외":""):"기존 PDF 저장본 · "+e.pages+"쪽",12,MINT_INK);offline.setPadding(dp(14),0,dp(14),0);
         offline.setBackgroundColor(0xffe5faf5);screen.addView(offline,new LinearLayout.LayoutParams(-1,dp(35)));

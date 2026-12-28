@@ -1,7 +1,7 @@
 # KARY Browser 2.0 — GeckoView
 A separate, native Android browser; the original WebView version is not overwritten.
 
-- Package: `app.kary.browser.gecko`, version 2.0.10, ARM64 (Galaxy S23 and similar Android devices).
+- Package: `app.kary.browser.gecko`, version 2.0.11, ARM64 (Galaxy S23 and similar Android devices).
 - Actual Mozilla GeckoView 162.0.20261218144139, not Android WebView.
 - uBlock Origin 1.78.2, bundled from Mozilla Add-ons, default on.
 - Video Background Play Fix 1.8.1, bundled from Mozilla Add-ons, default on.
@@ -135,6 +135,13 @@ Verified Java compilation against Android API 35 and the GeckoView APIs present 
 
 ### Delivery 2.0.10 verification
 Compiled Java against the exact Mozilla GeckoView 162.0.20261218144139 AAR and Android 37.2 SDK; merged the updated app DEX with the original verified engine package (no duplicate DEX classes), kept 16 original native/engine assets byte-identical, verified all bundled extension files, APK versionCode 11, aligned APK and original signing certificate. Host checks: 5 browser rules, 30 update policy, 24 offline archive, 6 session binding and 6 release automation tests. The HTML extraction fixture verifies DOM/style/image preservation and removal of script, password and form actions. Full Gradle build was blocked by plugin resolution in the current environment; physical Galaxy device testing and a successful GitHub Actions release are not yet verified.
+
+## 2.0.11 — 저장 페이지 온라인 연결을 새 탭으로 열기
+- 저장한 페이지의 **온라인으로 보기**와 오프라인 뷰어의 온라인 버튼 모두 원본 주소를 새 GeckoSession/새 탭으로 엽니다. 기존 탭의 주소, 상태 및 뒤로 가기 기록을 변경하지 않습니다.
+- 최대 탭 수인 12개에 도달했으면 저장 목록을 유지하고 탭을 닫으라는 안내를 표시합니다.
+- 기존 Android 패키지와 서명키, 자동 업데이트 주소를 유지하고 versionCode를 12로 증가시켰습니다.
+
+Delivery verification: compiled against Android 37.2 and the exact GeckoView AAR, verified DEX, versionCode 12, alignment, original signing certificate, engine and bundled assets, and all 71 host assertions/tests. Full Gradle build and Galaxy runtime tests remain unverified.
 
 ## Initial GitHub repository asset transfer
 The first repository import uses `release/initial-binary-assets.zip` for the original binary resources. Run `python3 tools/restore_initial_assets.py` before local builds; the release workflow restores and validates these assets automatically. The successful first build commits the expanded resources and removes the transfer archive. No signing key is included.
