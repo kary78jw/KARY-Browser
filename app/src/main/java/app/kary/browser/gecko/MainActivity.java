@@ -403,22 +403,21 @@ public class MainActivity extends Activity {
       if(tabsDialog!=null&&tabsDialog.isShowing())return;
       hideKey();captureTabPreview(active);
       Dialog d=new Dialog(this);tabsDialog=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-      LinearLayout screen=column();screen.setBackgroundColor(0xfff4f7f7);
-      LinearLayout header=row();header.setPadding(dp(14),0,dp(14),0);header.setBackgroundColor(BG);screen.addView(header,new LinearLayout.LayoutParams(-1,dp(64)));
-      TextView exit=action("‹",false,()->d.dismiss());exit.setTextSize(27);exit.setContentDescription("탭 화면 닫기");header.addView(exit,new LinearLayout.LayoutParams(dp(44),dp(44)));
-      FrameLayout countSlot=new FrameLayout(this);header.addView(countSlot,new LinearLayout.LayoutParams(0,-1,1));
+      final int tabsBackground=0xfff4f7f7;
+      LinearLayout screen=column();screen.setBackgroundColor(tabsBackground);
+      LinearLayout header=row();header.setPadding(dp(14),0,dp(14),0);header.setBackgroundColor(tabsBackground);screen.addView(header,new LinearLayout.LayoutParams(-1,dp(64)));
+      FrameLayout countSlot=new FrameLayout(this);header.addView(countSlot,new LinearLayout.LayoutParams(-1,-1));
       tabsHeading=text(String.valueOf(tabs.size()),16,INK);tabsHeading.setTypeface(null,Typeface.BOLD);
       GradientDrawable countBox=rounded(Color.TRANSPARENT,8);countBox.setStroke(dp(2),ADDRESS_ICON_COLOR);tabsHeading.setBackground(countBox);
       tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");countSlot.addView(tabsHeading,new FrameLayout.LayoutParams(dp(36),dp(34),Gravity.CENTER));
-      TextView savedPages=action("›",false,()->{d.dismiss();offlinePages.showList(this::showTabs);});savedPages.setTextSize(27);savedPages.setContentDescription("저장한 페이지");header.addView(savedPages,new LinearLayout.LayoutParams(dp(44),dp(44)));
       ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
       tabsGrid=column();tabsGrid.setPadding(dp(10),dp(12),dp(10),dp(12));scroll.addView(tabsGrid,new ScrollView.LayoutParams(-1,-2));
-      LinearLayout footer=row();footer.setBackgroundColor(BG);footer.setPadding(dp(14),dp(8),dp(14),dp(8));screen.addView(footer,new LinearLayout.LayoutParams(-1,dp(64)));
+      LinearLayout footer=row();footer.setBackgroundColor(tabsBackground);footer.setPadding(dp(14),dp(8),dp(14),dp(8));screen.addView(footer,new LinearLayout.LayoutParams(-1,dp(64)));
       footer.setGravity(Gravity.CENTER);
       TextView plus=action("＋",true,()->{if(tabs.size()<12){d.dismiss();createTab(true,true);}else toast("최대 12개 탭");});
       plus.setTextSize(25);plus.setContentDescription("새 탭");footer.addView(plus,new LinearLayout.LayoutParams(dp(52),dp(48)));
       d.setOnDismissListener(x->{tabPreviewViews.clear();tabsDialog=null;tabsGrid=null;tabsHeading=null;});
-      d.setContentView(screen);renderTabGrid();d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.setStatusBarColor(BG);w.setNavigationBarColor(BG);w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
+      d.setContentView(screen);renderTabGrid();d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setStatusBarColor(tabsBackground);w.setNavigationBarColor(tabsBackground);w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
     }
     private void renderTabGrid(){
       if(tabsGrid==null||tabsDialog==null)return;
