@@ -836,15 +836,22 @@ public class MainActivity extends Activity {
     }
 
     private void openBlockerOptions(){WebExtension e=extensions[0];if(e==null||e.metaData==null||e.metaData.optionsPageUrl==null){toast("광고 차단 확장이 준비되지 않았습니다.");return;}if(tabs.size()>=12){toast("최대 12개 탭");return;}Tab t=createTab(true,false);t.home=false;t.url=e.metaData.optionsPageUrl;t.title="uBlock Origin";select(t);t.session.loadUri(t.url);}
-    private void homepageSettings(TextView settingLabel){
-      LinearLayout list=column();Dialog d=sheet("홈페이지",list);
-      EditText url=shortcutField("홈페이지 주소",homeUrl,true);list.addView(url,new LinearLayout.LayoutParams(-1,dp(54)));
-      LinearLayout.LayoutParams reset=new LinearLayout.LayoutParams(-1,dp(48));reset.topMargin=dp(10);list.addView(action("네이버 기본값",false,()->url.setText(DEFAULT_HOME_URL)),reset);
-      LinearLayout.LayoutParams save=new LinearLayout.LayoutParams(-1,dp(50));save.topMargin=dp(10);list.addView(action("저장",true,()->{
-        String u=shortcutUrl(url.getText().toString());if(u.isEmpty()){url.setError("올바른 웹사이트 주소를 입력해 주세요.");url.requestFocus();return;}
-        homeUrl=u;prefs.edit().putString("home_url",u).apply();settingLabel.setText("홈페이지\n"+homeUrl);sync();d.dismiss();toast("홈페이지 변경");
-      }),save);
-      showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+    private void addHomepageSetting(LinearLayout list){
+      LinearLayout section=column();LinearLayout.LayoutParams sectionParams=new LinearLayout.LayoutParams(-1,-2);sectionParams.bottomMargin=dp(8);list.addView(section,sectionParams);
+      LinearLayout heading=row();heading.setPadding(dp(4),0,dp(4),0);section.addView(heading,new LinearLayout.LayoutParams(-1,dp(36)));
+      TextView label=sheetText("홈페이지",15,INK);label.setPadding(dp(4),0,0,0);heading.addView(label,new LinearLayout.LayoutParams(0,-1,1));
+      EditText url=shortcutField("홈페이지 주소",homeUrl,true);url.setImeOptions(EditorInfo.IME_ACTION_DONE);url.setSelectAllOnFocus(false);
+      TextView reset=text("기본값",13,MUTED);reset.setContentDescription("네이버 기본 홈페이지 주소 입력");reset.setOnClickListener(v->{url.setText(DEFAULT_HOME_URL);url.setError(null);});heading.addView(reset,new LinearLayout.LayoutParams(dp(64),-1));
+      LinearLayout field=row();section.addView(field,new LinearLayout.LayoutParams(-1,dp(52)));field.addView(url,new LinearLayout.LayoutParams(0,-1,1));
+      Runnable save=()->{
+        String value=shortcutUrl(url.getText().toString());
+        if(value.isEmpty()){url.setError("올바른 웹사이트 주소를 입력해 주세요.");url.requestFocus();return;}
+        homeUrl=value;prefs.edit().putString("home_url",value).apply();url.setText(value);url.setError(null);
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(url.getWindowToken(),0);
+        url.clearFocus();list.requestFocus();sync();toast("홈페이지 저장 완료");
+      };
+      TextView saveButton=action("저장",true,save);saveButton.setContentDescription("홈페이지 저장");LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(66),-1);sp.leftMargin=dp(8);field.addView(saveButton,sp);
+      url.setOnEditorActionListener((v,actionId,event)->{if(actionId==EditorInfo.IME_ACTION_DONE||(event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER&&event.getAction()==KeyEvent.ACTION_DOWN)){save.run();return true;}return false;});
     }
     private boolean extensionEnabled(int n){return !extBusy[n]&&extensions[n]!=null&&extensions[n].metaData!=null&&extensions[n].metaData.enabled;}
     private void tintSettingSwitch(Switch sw){
@@ -854,7 +861,7 @@ public class MainActivity extends Activity {
     }
     private void settings(){
       LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생"};
-      TextView homeSetting=sheetText("홈페이지\n"+homeUrl,15,INK);homeSetting.setMaxLines(2);homeSetting.setEllipsize(android.text.TextUtils.TruncateAt.END);homeSetting.setBackground(rounded(PANEL,13));homeSetting.setOnClickListener(v->homepageSettings(homeSetting));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,dp(64));hp.bottomMargin=dp(8);list.addView(homeSetting,hp);
+      list.setFocusableInTouchMode(true);addHomepageSetting(list);list.requestFocus();
       Switch[] switches=new Switch[2];settingSwitches=switches;
       for(int i=0;i<2;i++){
         final int n=i;Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);
@@ -865,7 +872,7 @@ public class MainActivity extends Activity {
       LinearLayout.LayoutParams update=new LinearLayout.LayoutParams(-1,dp(52));update.topMargin=dp(8);
       list.addView(action("업데이트 관리",false,()->{d.dismiss();updater.show();}),update);
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
-      showSheet(d);
+      showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
     private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
