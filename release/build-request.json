@@ -1,12 +1,11 @@
 {
-  "versionName": "2.0.16",
-  "versionCode": 17,
+  "versionName": "2.0.18",
+  "versionCode": 19,
   "request": "Owner-requested build and deployment",
   "changes": [
-    "Tablet top tab strip and unified toolbar",
-    "Local site favicon rendering",
-    "Bookmark/history popup simplification",
-    "Dark gray browser UI typography"
+    "Keep selected tablet tab visible during rotation and split-screen resizing",
+    "Rounded minimalist home control",
+    "Refined Shield K with slightly extended lower leg and original colors"
   ],
   "attempt": 1
 }
