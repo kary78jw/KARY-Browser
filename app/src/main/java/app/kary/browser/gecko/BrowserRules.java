@@ -36,6 +36,29 @@ final class BrowserRules {
  static boolean webUrl(String value){
   try{URI u=new URI(value);String s=u.getScheme();return ("http".equalsIgnoreCase(s)||"https".equalsIgnoreCase(s))&&u.getRawAuthority()!=null&&!u.getRawAuthority().isEmpty()&&u.getRawUserInfo()==null;}catch(Exception e){return false;}
  }
+ // Compact address display only. Never use this value to navigate or persist tabs.
+ static String displayAddress(String value){
+  if(value==null||value.isEmpty())return "";
+  try{
+   URI u=new URI(value);String scheme=u.getScheme();
+   boolean secure="https".equalsIgnoreCase(scheme);
+   if(!secure&&!"http".equalsIgnoreCase(scheme))return value;
+   String authority=u.getRawAuthority();if(authority==null||authority.indexOf('@')>=0)return value;
+   String host=u.getHost();int port=u.getPort();
+   // java.net.URI does not parse Unicode DNS names into getHost(). Display their ASCII form.
+   if(host==null){
+    String name=authority;int colon=name.lastIndexOf(':');
+    if(colon>=0){String tail=name.substring(colon+1);if(!tail.matches("[0-9]+"))return value;port=Integer.parseInt(tail);name=name.substring(0,colon);}
+    host=java.net.IDN.toASCII(name,java.net.IDN.USE_STD3_ASCII_RULES);
+    if(host.isEmpty()||new URI("https://"+host).getHost()==null)return value;
+   }
+   if(port>65535)return value;
+   host=host.toLowerCase(Locale.ROOT);
+   // Omit only the conventional www prefix; keep meaningful subdomains and explicit ports.
+   if(host.startsWith("www.")&&host.substring(4).contains("."))host=host.substring(4);
+   return (secure?"":"http://")+host+(port>=0?":"+port:"");
+  }catch(Exception e){return value;}
+ }
  static String destination(String raw){
   String s=raw==null?"":raw.trim();
   if(s.isEmpty())return "";
