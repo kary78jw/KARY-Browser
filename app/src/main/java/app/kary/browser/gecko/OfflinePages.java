@@ -58,6 +58,25 @@ final class OfflinePages {
         Dialog d=new Dialog(host);d.requestWindowFeature(Window.FEATURE_NO_TITLE);d.setContentView(screen);d.setCanceledOnTouchOutside(false);
         return d;
     }
+    private ResponsiveLayout readableLayout(int widthPixels){
+        android.content.res.Configuration c=host.getResources().getConfiguration();
+        int w=widthPixels>0?Math.round(widthPixels/host.getResources().getDisplayMetrics().density):c.screenWidthDp;
+        return new ResponsiveLayout(w,c.screenHeightDp);
+    }
+    // Let saved HTML use the whole web viewport; cap only reading lists/PDF columns.
+    private void constrainReaderList(FrameLayout body,ListView list,int cap){
+        Runnable apply=()->{
+            ResponsiveLayout l=readableLayout(body.getWidth());
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)list.getLayoutParams();
+            int target=l.expanded?dp(l.readableWidth(cap)):-1;
+            if(lp.width!=target||lp.gravity!=Gravity.CENTER_HORIZONTAL){
+                lp.width=target;lp.gravity=Gravity.CENTER_HORIZONTAL;list.setLayoutParams(lp);
+                if(list.getAdapter() instanceof SavedAdapter)((SavedAdapter)list.getAdapter()).notifyDataSetChanged();
+            }
+        };
+        body.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)apply.run();});
+        apply.run();
+    }
     private void showFull(Dialog d){
         d.show();Window w=d.getWindow();
         if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);
@@ -115,7 +134,7 @@ final class OfflinePages {
         addHeading(h,"저장한 페이지");h.addView(new View(host),new LinearLayout.LayoutParams(dp(44),dp(44)));
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         ListView list=new ListView(host);list.setDivider(new android.graphics.drawable.ColorDrawable(PANEL));list.setDividerHeight(dp(1));
-        list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,900);
         empty=text("저장한 페이지를 불러오는 중…",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(24),dp(24),dp(24));
         body.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         savedAdapter=new SavedAdapter();list.setAdapter(savedAdapter);list.setEmptyView(empty);
@@ -157,15 +176,15 @@ final class OfflinePages {
         @Override public Object getItem(int position){return entries.get(position);}
         @Override public long getItemId(int position){return position;}
         @Override public View getView(int index,View recycled,ViewGroup parent){
-            OfflineArchive.Entry e=entries.get(index);
-            LinearLayout r=row();r.setPadding(dp(4),dp(10),dp(2),dp(10));r.setMinimumHeight(dp(92));r.setBackgroundColor(BG);
+            OfflineArchive.Entry e=entries.get(index);boolean large=readableLayout(0).expanded;
+            LinearLayout r=row();r.setPadding(dp(4),dp(10),dp(2),dp(10));r.setMinimumHeight(dp(large?112:92));r.setBackgroundColor(BG);
             ImageView thumb=new ImageView(host);thumb.setBackground(rounded(PANEL,9));thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
             thumb.setPadding(dp(3),dp(3),dp(3),dp(3));Bitmap bitmap=BitmapFactory.decodeFile(archive.thumb(e).getAbsolutePath());
             if(bitmap!=null)thumb.setImageBitmap(bitmap);else{thumb.setImageResource(android.R.drawable.ic_menu_view);thumb.setPadding(dp(13),dp(13),dp(13),dp(13));}
-            r.addView(thumb,new LinearLayout.LayoutParams(dp(58),dp(72)));
+            r.addView(thumb,new LinearLayout.LayoutParams(dp(large?72:58),dp(large?92:72)));
             LinearLayout labels=column();labels.setPadding(dp(12),0,dp(4),0);r.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            TextView title=text(e.title,15,INK);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
-            String domain=Uri.parse(e.url).getHost();TextView from=text(domain==null?e.url:domain,12,MUTED);from.setSingleLine(true);from.setEllipsize(TextUtils.TruncateAt.END);labels.addView(from);
+            TextView title=text(e.title,large?16:15,INK);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
+            String domain=Uri.parse(e.url).getHost();TextView from=text(domain==null?e.url:domain,large?13:12,MUTED);from.setSingleLine(true);from.setEllipsize(TextUtils.TruncateAt.END);labels.addView(from);
             String date=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(e.created));
             TextView detail=text(date+" · "+android.text.format.Formatter.formatFileSize(host,e.size)+" · "+(e.html?"HTML":e.pages+"쪽 PDF"),11,MUTED);detail.setMaxLines(2);labels.addView(detail);
             TextView more=text("⋮",24,INK);more.setGravity(Gravity.CENTER);more.setContentDescription("저장한 페이지 메뉴");more.setOnClickListener(v->actions(e));
@@ -188,7 +207,7 @@ final class OfflinePages {
         if(e.html){showHtml(d,body,e);return;}
         ListView list=new ListView(host);list.setPadding(dp(8),dp(8),dp(8),dp(8));list.setClipToPadding(false);
         list.setDivider(new android.graphics.drawable.ColorDrawable(PANEL));list.setDividerHeight(dp(8));list.setSelector(android.R.color.transparent);
-        body.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,960);
         TextView status=text("저장본을 여는 중…",15,MUTED);status.setGravity(Gravity.CENTER);body.addView(status,new FrameLayout.LayoutParams(-1,-1));
         ReaderSession session=new ReaderSession(e,list,status);reader=session;
         d.setOnDismissListener(v->{session.close();if(reading==d){reading=null;reader=null;}});

@@ -46,6 +46,7 @@ final class SelfUpdate {
     private Release available;
     private String status="";
     private AlertDialog dialog;
+    private int compactDialogWidth=-2;
     private EditText feedInput;
     private TextView statusView, releaseView, lastCheckView, savedFeedView;
     private Button checkButton, downloadButton, importButton, installButton, saveButton;
@@ -169,7 +170,14 @@ final class SelfUpdate {
         dialog=new AlertDialog.Builder(host).setTitle("업데이트 관리").setView(scroll).setNegativeButton("닫기",null).create();
         dialog.setOnDismissListener(x->{dialog=null;feedInput=null;statusView=null;});
         dialog.show();dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        compactDialogWidth=dialog.getWindow().getAttributes().width;
+        android.content.res.Configuration config=host.getResources().getConfiguration();
+        resizeDialog(new ResponsiveLayout(config.screenWidthDp,config.screenHeightDp));
         render();
+    }
+    void resizeDialog(ResponsiveLayout layout){
+        if(dialog==null||!dialog.isShowing()||dialog.getWindow()==null)return;
+        dialog.getWindow().setLayout(layout.expanded?dp(layout.dialogWidth):compactDialogWidth,-2);
     }
     private void render(){
         if(dialog==null||!dialog.isShowing()||statusView==null)return;

@@ -1,0 +1,6 @@
+{
+  "versionName": "2.0.15",
+  "versionCode": 16,
+  "request": "Owner-requested build and deployment",
+  "changes": ["Tablet responsive UI", "Saved-tab display recovery", "Secure DNS resolver retry", "CHZZK site filter", "Pending UI and setting improvements"]
+}

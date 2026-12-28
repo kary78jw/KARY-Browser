@@ -1,0 +1,51 @@
+package app.kary.browser.gecko;
+
+/** Width/height in dp of the current window, not the physical device class. */
+final class ResponsiveLayout {
+    final int width,height;
+    final boolean expanded;
+    final int topBarHeight,bottomBarHeight,addressWidth,navWidth;
+    final int tabColumns,tabGridWidth,tabGridPadding,tabMargin,tabCardHeight;
+    final int homeWidth,homeColumns,homeTopPadding;
+    final int dialogWidth,dialogBodyHeight,menuWidth,menuRowHeight;
+
+    ResponsiveLayout(int widthDp,int heightDp){
+        width=Math.max(1,widthDp);height=Math.max(1,heightDp);
+        // Short landscape phones keep their compact chrome; large resizable windows expand.
+        expanded=width>=600&&height>=480;
+        topBarHeight=expanded?66:58;
+        bottomBarHeight=expanded?64:60;
+        addressWidth=expanded?Math.min(920,width-32):-1;
+        navWidth=expanded?Math.min(680,width-24):-1;
+
+        tabGridWidth=expanded?Math.min(1440,width):-1;
+        tabGridPadding=expanded?20:10;
+        tabMargin=expanded?8:5;
+        if(expanded)tabColumns=width>=1200?5:width>=870?4:3;
+        else tabColumns=width<300?1:width>height&&width>=480?3:2;
+        int gridWidth=expanded?tabGridWidth:width;
+        int cardWidth=Math.max(1,(gridWidth-2*tabGridPadding)/tabColumns-2*tabMargin);
+        tabCardHeight=expanded?clamp(Math.round(cardWidth*(width>height?.82f:1.12f))+46,200,320):225;
+
+        homeWidth=expanded?Math.min(840,width-32):-1;
+        homeColumns=expanded?(homeWidth>=720?6:5):width<300?3:4;
+        homeTopPadding=expanded?(width>height?48:96):76;
+
+        dialogWidth=expanded?Math.min(620,width-48):-1;
+        // Leave room for header, footer and window margins even when split.
+        dialogBodyHeight=Math.max(80,Math.min(height-(expanded?164:150),Math.round(height*(expanded?.72f:.55f))));
+        menuWidth=expanded?Math.min(292,width-24):Math.min(236,Math.max(1,width-16));
+        menuRowHeight=expanded?56:52;
+    }
+    int readableWidth(int cap){
+        return expanded?Math.min(cap,width-32):-1;
+    }
+    boolean sameWindow(ResponsiveLayout other){
+        return other!=null&&width==other.width&&height==other.height;
+    }
+    boolean sameGrid(ResponsiveLayout other){
+        return other!=null&&expanded==other.expanded&&tabColumns==other.tabColumns
+            &&tabGridWidth==other.tabGridWidth&&tabCardHeight==other.tabCardHeight;
+    }
+    private static int clamp(int value,int lo,int hi){return Math.max(lo,Math.min(hi,value));}
+}

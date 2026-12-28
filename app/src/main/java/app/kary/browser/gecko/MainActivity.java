@@ -3,6 +3,7 @@ package app.kary.browser.gecko;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -14,6 +15,7 @@ import android.widget.*;
 import org.mozilla.geckoview.*;
 import org.json.*;
 import java.util.*;
+import java.lang.ref.WeakReference;
 
 public class MainActivity extends Activity {
     private static GeckoRuntime runtime;
@@ -54,7 +56,15 @@ public class MainActivity extends Activity {
     private boolean clearingBrowsingData;
     private Dialog clearingDialog;
     private final ArrayList<GeckoSession> resetPendingSessions=new ArrayList<>();
-    private LinearLayout root,top,bottom;
+    private LinearLayout root,top,bottom,addressField,homePage,homeQuick,homeShortcutsGrid;
+    private ScrollView homeScroll;
+    private int homeColumnsRendered=-1;
+    private View refreshControl;
+    private Dialog menuDialog;
+    private LinearLayout menuPanel;
+    private ResponsiveLayout responsive,tabLayout;
+    private final WeakHashMap<Dialog,WeakReference<View>> responsiveSheets=new WeakHashMap<>();
+    private final Runnable resizeUi=this::refreshResponsiveLayout;
     private FrameLayout content;
     private GeckoView gecko;
     private View homePanel;
@@ -93,6 +103,60 @@ public class MainActivity extends Activity {
       Uri data=getIntent().getData();if(data!=null&&BrowserRules.webUrl(data.toString()))go(data.toString());
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private int pixelsToDp(int pixels){return Math.max(1,Math.round(pixels/getResources().getDisplayMetrics().density));}
+    private ResponsiveLayout windowLayout(){
+      Configuration c=getResources().getConfiguration();
+      int w=c.screenWidthDp,h=c.screenHeightDp;
+      if(w<=0)w=pixelsToDp(getResources().getDisplayMetrics().widthPixels);
+      if(h<=0)h=pixelsToDp(getResources().getDisplayMetrics().heightPixels);
+      return new ResponsiveLayout(w,h);
+    }
+    private ResponsiveLayout tabWindowLayout(){
+      ResponsiveLayout l=windowLayout();
+      return tabsScroll!=null&&tabsScroll.getWidth()>0?new ResponsiveLayout(pixelsToDp(tabsScroll.getWidth()),l.height):l;
+    }
+    private void scheduleResizeUi(){handler.removeCallbacks(resizeUi);handler.post(resizeUi);}
+    private void height(View v,int h){
+      ViewGroup.LayoutParams p=v.getLayoutParams();
+      if(p!=null&&p.height!=dp(h)){p.height=dp(h);v.setLayoutParams(p);}
+    }
+    private void refreshResponsiveLayout(){
+      if(closing||root==null||addressField==null||bottom==null)return;
+      ResponsiveLayout next=windowLayout();
+      int measured=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
+      if(measured>0)next=new ResponsiveLayout(Math.min(next.width,pixelsToDp(measured)),next.height);
+      boolean changed=!next.sameWindow(responsive);
+      responsive=next;
+      if(changed){
+        height(top,next.topBarHeight);height(bottom,next.bottomBarHeight);
+        top.setGravity(Gravity.CENTER);top.setPadding(dp(next.expanded?16:8),dp(next.expanded?9:7),dp(next.expanded?16:8),dp(next.expanded?9:7));
+        address.setTextSize(next.expanded?16:14);
+        widthControl(shield,next.expanded?48:42);widthControl(refreshControl,next.expanded?48:42);
+        if(homePage!=null)applyHomeLayout(next);
+        if(menuDialog!=null&&menuDialog.isShowing())applyMenuLayout(menuDialog,next);
+        for(Dialog dialog:new ArrayList<>(responsiveSheets.keySet()))if(dialog!=null){
+          if(dialog.isShowing())applySheetLayout(dialog,next);else responsiveSheets.remove(dialog);
+        }
+        if(updater!=null)updater.resizeDialog(next);
+      }
+      int available=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
+      LinearLayout.LayoutParams field=(LinearLayout.LayoutParams)addressField.getLayoutParams();
+      int fieldWidth=next.expanded?Math.min(dp(next.addressWidth),Math.max(dp(100),(available>0?available:dp(next.width))-dp(32))):0;
+      float fieldWeight=next.expanded?0:1;
+      if(field.width!=fieldWidth||field.weight!=fieldWeight){field.width=fieldWidth;field.weight=fieldWeight;addressField.setLayoutParams(field);}
+      int side=next.expanded?Math.max(dp(6),((available>0?available:dp(next.width))-dp(next.navWidth))/2):dp(5);
+      if(bottom.getPaddingLeft()!=side||bottom.getPaddingRight()!=side)bottom.setPadding(side,0,side,0);
+      reflowTabGrid();
+    }
+    private void widthControl(View view,int width){
+      if(view==null)return;ViewGroup.LayoutParams p=view.getLayoutParams();
+      if(p!=null&&p.width!=dp(width)){p.width=dp(width);view.setLayoutParams(p);}
+    }
+    @Override public void onConfigurationChanged(Configuration newConfig){
+      super.onConfigurationChanged(newConfig);
+      if(root!=null)root.requestApplyInsets();
+      scheduleResizeUi();
+    }
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
     private GradientDrawable rounded(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
     private TextView text(String s,int size,int color){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);v.setGravity(Gravity.CENTER);return v;}
@@ -106,12 +170,30 @@ public class MainActivity extends Activity {
       LinearLayout outer=column();outer.setPadding(dp(16),dp(8),dp(16),dp(16));outer.setBackground(rounded(BG,24));
       View grip=new View(this);grip.setBackground(rounded(0xffc4cece,3));LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(dp(36),dp(4));gp.gravity=Gravity.CENTER_HORIZONTAL;outer.addView(grip,gp);
       LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(56),1));TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setOnClickListener(v->d.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));outer.addView(header);
-      ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(body);int max=getResources().getDisplayMetrics().heightPixels*55/100;scroll.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));outer.addView(scroll);outer.setMinimumHeight(dp(100));
+      ScrollView scroll=new ScrollView(this){
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+          int max=dp(windowLayout().dialogBodyHeight),size=MeasureSpec.getSize(heightSpec);
+          if(MeasureSpec.getMode(heightSpec)==MeasureSpec.UNSPECIFIED||size>max)
+            heightSpec=MeasureSpec.makeMeasureSpec(max,MeasureSpec.AT_MOST);
+          super.onMeasure(widthSpec,heightSpec);
+        }
+      };
+      scroll.setFillViewport(false);scroll.addView(body);scroll.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));outer.addView(scroll);outer.setMinimumHeight(dp(100));
       if(footer!=null){LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(52));fp.topMargin=dp(8);outer.addView(footer,fp);}
-      scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t>max){ViewGroup.LayoutParams lp=v.getLayoutParams();lp.height=max;v.setLayoutParams(lp);}});
-      d.setContentView(outer);d.setCanceledOnTouchOutside(true);return d;
+      d.setContentView(outer);d.setCanceledOnTouchOutside(true);responsiveSheets.put(d,new WeakReference<>(grip));return d;
     }
-    private void showSheet(Dialog d){d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.BOTTOM);w.setLayout(-1,-2);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);WindowManager.LayoutParams attrs=w.getAttributes();attrs.dimAmount=.30f;w.setAttributes(attrs);}}
+    private void applySheetLayout(Dialog d,ResponsiveLayout l){
+      Window w=d.getWindow();if(w==null)return;
+      WeakReference<View> gripRef=responsiveSheets.get(d);View grip=gripRef==null?null:gripRef.get();if(grip!=null)grip.setVisibility(l.expanded?View.GONE:View.VISIBLE);
+      w.setGravity(l.expanded?Gravity.CENTER:Gravity.BOTTOM);
+      w.setLayout(l.expanded?dp(l.dialogWidth):-1,-2);
+      w.getDecorView().requestLayout();
+    }
+    private void showSheet(Dialog d){d.show();Window w=d.getWindow();if(w!=null){
+      w.setBackgroundDrawableResource(android.R.color.transparent);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+      WindowManager.LayoutParams attrs=w.getAttributes();attrs.dimAmount=.30f;w.setAttributes(attrs);
+      applySheetLayout(d,windowLayout());
+    }}
     private TextView navButton(String kind,String desc,Runnable run){NavControl t=new NavControl(kind);t.setContentDescription(desc);t.setOnClickListener(v->run.run());bottom.addView(t,new LinearLayout.LayoutParams(0,-1,1));return t;}
     private class NavControl extends TextView{
       final String kind;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);NavControl(String k){super(MainActivity.this);kind=k;setGravity(Gravity.CENTER);setFocusable(true);setTextColor(INK);setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,16)));}
@@ -167,11 +249,11 @@ public class MainActivity extends Activity {
       root.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);}else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
       bars(false);
       top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));root.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
-      LinearLayout field=row();field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
+      LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);
       address.setOnFocusChangeListener((v,focused)->presentAddress(focused));presentAddress(false);
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
-      TextView refresh=new RefreshControl();refresh.setContentDescription("새로고침");
+      TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
       field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
       refresh.setOnClickListener(v->{if(active!=null&&!active.home){if(active.deferred)openDeferred(active);else if(active.session.isOpen()){active.dnsAttempt.begin(active.url,dnsPolicy.active,false);active.session.reload();}}});
       shield=new ShieldControl();shield.setContentDescription("북마크");
@@ -183,6 +265,8 @@ public class MainActivity extends Activity {
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
       navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});navButton("menu","메뉴",()->menu());
+      root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)scheduleResizeUi();});
+      refreshResponsiveLayout();
     }
     private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);root.requestApplyInsets();}
     private void hideKey(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();}
@@ -426,10 +510,10 @@ public class MainActivity extends Activity {
     private void createBlankTab(){Tab t=createTab(true,false);select(t);}
     private void clearMedia(Tab t){t.playing=false;t.media=null;if(mediaOwner==t){mediaOwner=null;PlaybackService.clear(this);}}
     private void showHomePanel(){
-      if(homePanel!=null)content.removeView(homePanel);
+      removeHomePanel();
       homePanel=homeView();content.addView(homePanel,new FrameLayout.LayoutParams(-1,-1));
     }
-    private void removeHomePanel(){if(homePanel!=null){content.removeView(homePanel);homePanel=null;}homeSearch=null;}
+    private void removeHomePanel(){if(homePanel!=null){content.removeView(homePanel);homePanel=null;}homeSearch=null;homeScroll=null;homePage=null;homeQuick=null;homeShortcutsGrid=null;homeColumnsRendered=-1;}
     // The GeckoView stays attached. Only its display binding changes; live sessions never reload.
     private void select(Tab t){
       if(!liveTab(t))return;
@@ -542,8 +626,8 @@ public class MainActivity extends Activity {
     }
     private void openDeferred(Tab t){if(liveTab(t)&&t.deferred){if(t!=active)select(t);go(t.url);}}
     private View homeView(){
-      ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
-      LinearLayout page=column();page.setPadding(dp(12),dp(76),dp(12),dp(16));scroll.addView(page,new ScrollView.LayoutParams(-1,-2));
+      ScrollView scroll=new ScrollView(this);homeScroll=scroll;scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
+      LinearLayout page=column();homePage=page;page.setPadding(dp(12),dp(76),dp(12),dp(16));scroll.addView(page,new ScrollView.LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL));
       LinearLayout homeField=row();homeField.setBackground(rounded(PANEL,24));
       LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(54));searchParams.setMargins(dp(12),0,dp(12),dp(24));page.addView(homeField,searchParams);
       homeSearch=new EditText(this);homeSearch.setSingleLine(true);homeSearch.setTextSize(16);homeSearch.setTextColor(INK);homeSearch.setHintTextColor(MUTED);homeSearch.setHint("검색 또는 주소 입력");homeSearch.setBackgroundColor(Color.TRANSPARENT);homeSearch.setPadding(dp(18),0,0,0);homeSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);homeSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -551,7 +635,7 @@ public class MainActivity extends Activity {
       final EditText input=homeSearch;Runnable submit=()->{String u=BrowserRules.destination(input.getText().toString());if(!u.isEmpty())go(u);};
       homeSearch.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_SEARCH||a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){submit.run();return true;}return false;});
       button(homeField,"⌕","검색",submit,54);
-      LinearLayout quick=row();quick.setGravity(Gravity.CENTER);LinearLayout.LayoutParams quickParams=new LinearLayout.LayoutParams(-1,dp(100));quickParams.setMargins(dp(12),0,dp(12),dp(12));page.addView(quick,quickParams);
+      LinearLayout quick=row();homeQuick=quick;quick.setGravity(Gravity.CENTER);LinearLayout.LayoutParams quickParams=new LinearLayout.LayoutParams(-1,dp(100));quickParams.setMargins(dp(12),0,dp(12),dp(12));page.addView(quick,quickParams);
       String[] quickNames={"유튜브","네이버","뽐뿌"},quickMarks={"▶","N","뽐"},quickUrls={"https://m.youtube.com/","https://m.naver.com/","https://m.ppomppu.co.kr/"};
       int[] quickColors={0xffc62828,0xff008e47,0xff285b98};
       for(int i=0;i<quickNames.length;i++){
@@ -559,9 +643,27 @@ public class MainActivity extends Activity {
         TextView mark=text(quickMarks[i],24,Color.WHITE);mark.setTypeface(null,Typeface.BOLD);mark.setBackground(rounded(quickColors[i],17));tile.addView(mark,new LinearLayout.LayoutParams(dp(54),dp(54)));
         TextView label=text(name,12,INK);tile.addView(label,new LinearLayout.LayoutParams(-1,dp(29)));tile.setContentDescription(name+" 바로가기");tile.setFocusable(true);tile.setOnClickListener(v->go(url));
       }
-      final int columns=4;int count=Math.min(shortcuts.length(),80);
+      homeShortcutsGrid=column();page.addView(homeShortcutsGrid,new LinearLayout.LayoutParams(-1,-2));
+      applyHomeLayout(responsive==null?windowLayout():responsive);return scroll;
+    }
+    private void applyHomeLayout(ResponsiveLayout l){
+      if(homePage==null)return;
+      ScrollView.LayoutParams page=(ScrollView.LayoutParams)homePage.getLayoutParams();
+      int target=l.expanded?dp(l.homeWidth):-1;
+      if(page.width!=target){page.width=target;homePage.setLayoutParams(page);}
+      homePage.setPadding(dp(l.expanded?20:12),dp(l.homeTopPadding),dp(l.expanded?20:12),dp(16));
+      if(homeQuick!=null){
+        LinearLayout.LayoutParams quick=(LinearLayout.LayoutParams)homeQuick.getLayoutParams();
+        quick.width=l.expanded?dp(Math.min(480,l.homeWidth-64)):-1;quick.gravity=Gravity.CENTER_HORIZONTAL;homeQuick.setLayoutParams(quick);
+      }
+      if(homeSearch!=null)homeSearch.setTextSize(l.expanded?18:16);
+      if(homeColumnsRendered!=l.homeColumns)renderHomeShortcuts(l.homeColumns);
+    }
+    private void renderHomeShortcuts(int columns){
+      if(homeShortcutsGrid==null)return;homeColumnsRendered=columns;homeShortcutsGrid.removeAllViews();
+      int count=Math.min(shortcuts.length(),80);
       for(int start=0;start<count;start+=columns){
-        LinearLayout rr=row();rr.setGravity(Gravity.TOP);page.addView(rr,new LinearLayout.LayoutParams(-1,dp(106)));
+        LinearLayout rr=row();rr.setGravity(Gravity.TOP);homeShortcutsGrid.addView(rr,new LinearLayout.LayoutParams(-1,dp(106)));
         for(int j=0;j<columns;j++){
           int index=start+j;
           if(index>=count){rr.addView(new View(this),new LinearLayout.LayoutParams(0,-1,1));continue;}
@@ -578,7 +680,7 @@ public class MainActivity extends Activity {
           tile.setContentDescription(name);tile.setFocusable(true);
           tile.setOnClickListener(v->{if(BrowserRules.webUrl(url))go(url);else showShortcutEditor(index,name,url);});tile.setOnLongClickListener(v->{showShortcutEditor(index,name,url);return true;});
         }
-      }return scroll;
+      }
     }
     private String shortcutLetter(String name){String n=name.trim();if(n.isEmpty())return "↗";int end=n.offsetByCodePoints(0,1);return n.substring(0,end).toUpperCase(Locale.ROOT);}
     private void refreshShortcuts(){prefs.edit().putString("home_shortcuts",shortcuts.toString()).apply();if(active!=null&&active.home)showHomePanel();}
@@ -658,9 +760,10 @@ public class MainActivity extends Activity {
         Bitmap image=(Bitmap)result;if(image.getWidth()<=0||image.getHeight()<=0)return;
         // A transient black compositor frame must not replace a good thumbnail.
         if(nearlyBlack(image)&&t.thumbnail!=null&&url.equals(t.thumbnailUrl)&&!nearlyBlack(t.thumbnail))return;
-        float scale=Math.min(1f,Math.min(360f/image.getWidth(),480f/image.getHeight()));
+        boolean large=windowLayout().expanded;
+        float scale=Math.min(1f,Math.min((large?480f:360f)/image.getWidth(),(large?600f:480f)/image.getHeight()));
         t.thumbnail=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(image.getWidth()*scale)),Math.max(1,Math.round(image.getHeight()*scale)),true);t.thumbnailUrl=url;
-        ImageView card=tabPreviewViews.get(t);if(card!=null&&tabsDialog!=null&&tabsDialog.isShowing()){card.setPadding(0,0,0,0);card.setImageBitmap(t.thumbnail);card.setScaleType(ImageView.ScaleType.CENTER_CROP);card.setBackground(rounded(BG,16));}
+        ImageView card=tabPreviewViews.get(t);if(card!=null&&tabsDialog!=null&&tabsDialog.isShowing()){card.setPadding(0,0,0,0);card.setImageBitmap(t.thumbnail);card.setScaleType(tabLayout!=null&&tabLayout.expanded?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);card.setBackground(rounded(BG,16));}
       }),err->{});}catch(RuntimeException ignored){}
     }
     private void showTabs(){
@@ -677,7 +780,8 @@ public class MainActivity extends Activity {
       GradientDrawable countBox=rounded(Color.TRANSPARENT,tabBadgeRadius);countBox.setStroke(dp(2),ADDRESS_ICON_COLOR);tabsHeading.setBackground(countBox);
       tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");countSlot.addView(tabsHeading,new FrameLayout.LayoutParams(dp(tabBadgeWidth),dp(tabBadgeHeight),Gravity.CENTER));
       ScrollView scroll=new ScrollView(this);tabsScroll=scroll;scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setOnDragListener(this::onTabDrag);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-      tabsGrid=column();tabsGrid.setPadding(dp(10),dp(12),dp(10),dp(12));scroll.addView(tabsGrid,new ScrollView.LayoutParams(-1,-2));
+      tabsGrid=column();tabsGrid.setPadding(dp(10),dp(12),dp(10),dp(12));scroll.addView(tabsGrid,new ScrollView.LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL));
+      scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)scheduleResizeUi();});
       LinearLayout footer=row();footer.setBackgroundColor(tabsBackground);footer.setPadding(dp(14),dp(8),dp(14),dp(8));screen.addView(footer,new LinearLayout.LayoutParams(-1,dp(64)));
       footer.setGravity(Gravity.CENTER);
       // Match the tab counter's graphic dimensions, while keeping a 48dp touch target.
@@ -693,25 +797,48 @@ public class MainActivity extends Activity {
       plus.setBackground(rounded(MINT,tabBadgeRadius));plus.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       plusTarget.addView(plus,new FrameLayout.LayoutParams(dp(tabBadgeWidth),dp(tabBadgeHeight),Gravity.CENTER));
       footer.addView(plusTarget,new LinearLayout.LayoutParams(dp(48),dp(48)));
-      d.setOnDismissListener(x->{endTabDrag();tabPreviewViews.clear();tabCardViews.clear();tabsScroll=null;tabsDialog=null;tabsGrid=null;tabsHeading=null;overviewReturn=true;handler.post(this::finishOverviewReturn);});
+      d.setOnDismissListener(x->{endTabDrag();tabPreviewViews.clear();tabCardViews.clear();tabsScroll=null;tabsDialog=null;tabsGrid=null;tabsHeading=null;tabLayout=null;overviewReturn=true;handler.post(this::finishOverviewReturn);});
       d.setContentView(screen);renderTabGrid();d.show();Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-1);w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setStatusBarColor(tabsBackground);w.setNavigationBarColor(tabsBackground);w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
+    }
+    private void reflowTabGrid(){
+      if(tabsGrid==null||tabsDialog==null||!tabsDialog.isShowing())return;
+      ResponsiveLayout next=tabWindowLayout();if(next.sameGrid(tabLayout))return;
+      Tab anchor=null;int scrollY=tabsScroll==null?0:tabsScroll.getScrollY();
+      for(Tab t:tabs){View card=tabCardViews.get(t);if(card!=null&&card.getParent() instanceof View){
+        View row=(View)card.getParent();if(row.getBottom()>=scrollY){anchor=t;break;}
+      }}
+      endTabDrag();renderTabGrid();
+      final Tab keep=anchor;final ScrollView scroll=tabsScroll;
+      if(scroll!=null)scroll.post(()->{
+        if(tabsScroll!=scroll)return;View card=tabCardViews.get(keep);
+        if(card!=null&&card.getParent() instanceof View)scroll.scrollTo(0,((View)card.getParent()).getTop());
+        else scroll.scrollTo(0,scrollY);
+      });
+    }
+    private LinearLayout.LayoutParams tabCardParams(ResponsiveLayout l){
+      LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(l.tabCardHeight),1);
+      cp.setMargins(dp(l.tabMargin),dp(l.tabMargin),dp(l.tabMargin),dp(l.tabMargin+2));return cp;
     }
     private void renderTabGrid(){
       if(tabsGrid==null||tabsDialog==null)return;
+      ResponsiveLayout l=tabWindowLayout();tabLayout=l;
+      ScrollView.LayoutParams grid=(ScrollView.LayoutParams)tabsGrid.getLayoutParams();
+      grid.width=l.expanded?dp(l.tabGridWidth):-1;grid.gravity=Gravity.CENTER_HORIZONTAL;tabsGrid.setLayoutParams(grid);
+      tabsGrid.setPadding(dp(l.tabGridPadding),dp(12),dp(l.tabGridPadding),dp(12));
       tabPreviewViews.clear();tabCardViews.clear();tabsGrid.removeAllViews();tabsHeading.setText(String.valueOf(tabs.size()));tabsHeading.setContentDescription("열린 탭 "+tabs.size()+"개");
-      final int columns=getResources().getConfiguration().orientation==2?3:2;
+      final int columns=l.tabColumns;
       for(int start=0;start<tabs.size();start+=columns){
         LinearLayout rr=row();rr.setGravity(Gravity.TOP);tabsGrid.addView(rr,new LinearLayout.LayoutParams(-1,-2));
-        for(int j=0;j<columns;j++){int index=start+j;if(index>=tabs.size()){rr.addView(new View(this),new LinearLayout.LayoutParams(0,dp(225),1));continue;}
+        for(int j=0;j<columns;j++){int index=start+j;if(index>=tabs.size()){rr.addView(new View(this),tabCardParams(l));continue;}
           Tab t=tabs.get(index);LinearLayout card=column();tabCardViews.put(t,card);styleTabCard(t);
           card.setPadding(dp(4),dp(3),dp(4),dp(4));card.setClipToOutline(true);
-          LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(225),1);cp.setMargins(dp(5),dp(5),dp(5),dp(7));rr.addView(card,cp);
+          rr.addView(card,tabCardParams(l));
           LinearLayout titleBar=row();titleBar.setPadding(dp(4),0,0,0);card.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(43)));
-          String name=t.home?"새 탭":BrowserRules.siteName(t.url,t.title);TextView title=sheetText(name,14,t==active?MINT_INK:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
+          String name=t.home?"새 탭":BrowserRules.siteName(t.url,t.title);TextView title=sheetText(name,l.expanded?15:14,t==active?MINT_INK:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
           TextView close=text("×",24,t==active?MINT_INK:MUTED);close.setContentDescription("탭 닫기 "+name);titleBar.addView(close,new LinearLayout.LayoutParams(dp(36),-1));close.setOnClickListener(v->{closeTab(t);renderTabGrid();});
           ImageView preview=new ImageView(this);preview.setBackground(rounded(BG,16));preview.setClipToOutline(true);preview.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
           if(t.home){preview.setImageResource(R.drawable.ic_launcher);preview.setPadding(dp(35),dp(28),dp(35),dp(28));}
-          else if(t.thumbnail!=null&&t.url.equals(t.thumbnailUrl)){preview.setImageBitmap(t.thumbnail);preview.setScaleType(ImageView.ScaleType.CENTER_CROP);}
+          else if(t.thumbnail!=null&&t.url.equals(t.thumbnailUrl)){preview.setImageBitmap(t.thumbnail);preview.setScaleType(l.expanded?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);}
           else{preview.setImageResource(android.R.drawable.ic_menu_view);preview.setPadding(dp(48),dp(39),dp(48),dp(39));}
           card.addView(preview,new LinearLayout.LayoutParams(-1,0,1));if(!t.home)tabPreviewViews.put(t,preview);
           card.setContentDescription(name+(t==active?" · 현재 탭":t.deferred?" · 연결 대기":""));
@@ -1033,7 +1160,7 @@ public class MainActivity extends Activity {
     private void menu(){
       if(clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;hideKey();
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-      LinearLayout panel=column();panel.setPadding(dp(8),dp(8),dp(8),dp(8));panel.setBackground(rounded(BG,18));
+      LinearLayout panel=column();menuPanel=panel;menuDialog=d;panel.setPadding(dp(8),dp(8),dp(8),dp(8));panel.setBackground(rounded(BG,18));
       ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(false);scroll.setBackground(rounded(BG,18));scroll.setClipToOutline(true);scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
       int[] items={2,8,9,5,7,4,3,6};
       String[] labels={"북마크","현재 페이지 추가","저장한 페이지","데스크탑 모드","광고 차단","설정","방문 기록","앱 정보"};
@@ -1045,12 +1172,26 @@ public class MainActivity extends Activity {
         if(n==5){TextView status=text(menuActive(n)?"✓":"",18,MINT_INK);tile.addView(status,new LinearLayout.LayoutParams(dp(23),-1));}
         tile.setContentDescription(labels[i]+(n==5?(menuActive(n)?" 켜짐":" 꺼짐"):n==8?" (오프라인 저장)":""));tile.setOnClickListener(v->{d.dismiss();menuAction(n);});
       }
-      d.setContentView(scroll);d.setCanceledOnTouchOutside(true);d.show();Window w=d.getWindow();
+      d.setContentView(scroll);d.setCanceledOnTouchOutside(true);
+      d.setOnDismissListener(v->{if(menuDialog==d){menuDialog=null;menuPanel=null;}});
+      d.show();Window w=d.getWindow();
       if(w!=null){
         w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.RIGHT|Gravity.BOTTOM);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        int width=Math.min(dp(236),Math.max(dp(176),root.getWidth()-dp(16)));int height=Math.min(dp(8*52+16),Math.max(dp(100),root.getHeight()-dp(100)));
-        w.setLayout(width,height);WindowManager.LayoutParams attrs=w.getAttributes();attrs.x=dp(8);attrs.y=dp(62);attrs.dimAmount=.16f;w.setAttributes(attrs);
+        applyMenuLayout(d,windowLayout());
       }
+    }
+    private void applyMenuLayout(Dialog d,ResponsiveLayout l){
+      Window w=d.getWindow();if(w==null||menuPanel==null)return;
+      for(int i=0;i<menuPanel.getChildCount();i++){
+        View tile=menuPanel.getChildAt(i);height(tile,l.menuRowHeight);
+        if(tile instanceof LinearLayout&&((LinearLayout)tile).getChildCount()>1){
+          View label=((LinearLayout)tile).getChildAt(1);if(label instanceof TextView)((TextView)label).setTextSize(l.expanded?15:14);
+        }
+      }
+      int width=dp(l.menuWidth),height=Math.min(dp(8*l.menuRowHeight+16),Math.max(dp(100),root.getHeight()-dp(100)));
+      w.setLayout(width,height);WindowManager.LayoutParams attrs=w.getAttributes();
+      int side=l.expanded?Math.max(dp(6),(root.getWidth()-root.getPaddingLeft()-root.getPaddingRight()-dp(l.navWidth))/2):dp(5);
+      attrs.x=dp(8)+Math.max(0,side-dp(5));attrs.y=dp(l.bottomBarHeight+2);attrs.dimAmount=.16f;w.setAttributes(attrs);
     }
     private void menuAction(int n){switch(n){case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:toggleDesktopMode();break;case 6:LinearLayout info=column();Dialog about=sheet("KARY Browser "+updater.currentName(),info);TextView desc=sheetText(updater.componentSummary()+"\n독립 개발 앱",14,INK);desc.setPadding(dp(12),dp(12),dp(12),dp(12));showSheet(about);break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
 
