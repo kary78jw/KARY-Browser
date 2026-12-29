@@ -36,6 +36,44 @@ final class BrowserRules {
  static boolean webUrl(String value){
   try{URI u=new URI(value);String s=u.getScheme();return ("http".equalsIgnoreCase(s)||"https".equalsIgnoreCase(s))&&u.getRawAuthority()!=null&&!u.getRawAuthority().isEmpty()&&u.getRawUserInfo()==null;}catch(Exception e){return false;}
  }
+ // Keep browser URLs separate from Android app links. Do not pass internal
+ // Gecko, filesystem, content-provider or script schemes to Android.
+ private static final Set<String> NON_APP_SCHEMES=new HashSet<>(Arrays.asList(
+  "http","https","about","moz-extension","data","blob","file","content","javascript","resource",
+  "chrome","jar","view-source","moz-safe-about","moz-icon","moz","wyciwyg","ws","wss","ftp",
+  "android-app","android.resource","filesystem"));
+ static String scheme(String value){
+  if(value==null||value.length()>16384)return "";
+  try{
+   URI u=new URI(value);String scheme=u.getScheme();
+   if(scheme==null||u.getRawSchemeSpecificPart()==null||u.getRawSchemeSpecificPart().isEmpty())return "";
+   return scheme.toLowerCase(Locale.ROOT);
+  }catch(Exception e){return "";}
+ }
+ static boolean engineUrl(String value){
+  return value!=null&&(webUrl(value)||value.regionMatches(true,0,"about:",0,6)||value.regionMatches(true,0,"moz-extension:",0,14)||value.regionMatches(true,0,"data:",0,5)||value.regionMatches(true,0,"blob:",0,5));
+ }
+ static boolean externalLink(String value){
+  String s=scheme(value);return !s.isEmpty()&&!s.startsWith("moz-")&&!NON_APP_SCHEMES.contains(s);
+ }
+ static boolean safeIntentData(String value,boolean explicitPackage){
+  String s=scheme(value);
+  return (externalLink(value)&&!s.equals("intent"))||(explicitPackage&&webUrl(value));
+ }
+ // One genuine gesture can authorize one external app launch. Delayed redirects
+ // may consume a recent tap; background or automatic requests cannot.
+ static final class AppLinkGesture {
+  private long tap=-1,lastRequest=-1;
+  
+  void tapped(long now){tap=now;}
+  void clear(){tap=-1;}
+  boolean claim(String uri,boolean userGesture,long now){
+   boolean recentlyTapped=tap>=0&&now>=tap&&now-tap<=5000L;
+   if(!externalLink(uri)||(!userGesture&&!recentlyTapped))return false;
+   if(lastRequest>=0&&now>=lastRequest&&now-lastRequest<1200L)return false;
+   tap=-1;lastRequest=now;return true;
+  }
+ }
  // Compact address display only. Never use this value to navigate or persist tabs.
  static String displayAddress(String value){
   if(value==null||value.isEmpty())return "";

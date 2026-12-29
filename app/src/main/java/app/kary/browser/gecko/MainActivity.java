@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
       final SecureDnsPolicy.Attempt dnsAttempt=new SecureDnsPolicy.Attempt();
       final TabSessionBinding.EngineRecovery recovery=new TabSessionBinding.EngineRecovery();
       final TabSessionBinding.RestoreWatchdog restoreWatchdog=new TabSessionBinding.RestoreWatchdog();
+      final BrowserRules.AppLinkGesture appLinkGesture=new BrowserRules.AppLinkGesture();
       GeckoSession.SessionState lastSessionState; // RAM only; never store form/session state on disk.
       boolean waitingRecoveryPage,verifyAfterLoad,wasOpened;
       String url="",title="새 탭",mediaTitle="",pendingUrl=null;
@@ -562,7 +563,7 @@ public class MainActivity extends Activity {
       Tab t=new Tab();tabs.add(t);
       t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
         @Override public void onLocationChange(GeckoSession s,String url,List<GeckoSession.PermissionDelegate.ContentPermission> p,Boolean gesture){
-          if(!liveTab(t)||t.recovery.lost()||url==null||ignoreInitialBlank(t,url))return;
+          if(!liveTab(t)||t.recovery.lost()||url==null||!BrowserRules.engineUrl(url)||ignoreInitialBlank(t,url))return;
           if(BrowserRules.webUrl(url))finishRecoveryNavigation(t);
           if(!url.equals(t.url)){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}
           t.url=url;if(!t.home){t.title=url;sync();persistTabs();}
@@ -571,19 +572,37 @@ public class MainActivity extends Activity {
         @Override public void onCanGoForward(GeckoSession s,boolean value){if(!liveTab(t)||t.recovery.lost())return;t.forward=value;sync();}
         @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){
           String u=r.uri;
-          if(liveTab(t)&&u!=null&&(BrowserRules.webUrl(u)||u.startsWith("about:")||u.startsWith("moz-extension:")||u.startsWith("data:")||u.startsWith("blob:"))){
+          if(liveTab(t)&&BrowserRules.engineUrl(u)){
             if(BrowserRules.webUrl(u)&&r.target!=GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)
               t.dnsAttempt.requested(u,dnsPolicy.active,r.isRedirect,r.isDirectNavigation,r.hasUserGesture);
             return null;
           }
+          if(BrowserRules.externalLink(u))requestAppLink(t,s,u,r.hasUserGesture);
           return GeckoResult.fromValue(AllowOrDeny.DENY);
         }
+        @Override public GeckoResult<AllowOrDeny> onSubframeLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){
+          if(BrowserRules.externalLink(r.uri)){
+            // Some payment/login buttons navigate a child frame. Require a
+            // recent real gesture; never launch an unsolicited app.
+            requestAppLink(t,s,r.uri,r.hasUserGesture);
+            return GeckoResult.fromValue(AllowOrDeny.DENY);
+          }
+          return null; // Preserve normal Gecko subframe/web behavior.
+        }
         @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError error){
+          if(BrowserRules.externalLink(uri)){
+            if(error!=null&&error.code==WebRequestError.ERROR_UNKNOWN_PROTOCOL)requestAppLink(t,s,uri,false);
+            return GeckoResult.fromValue(null); // Do not replace the existing document with an app-link error page.
+          }
           if(liveTab(t)&&!t.recovery.lost()&&BrowserRules.webUrl(uri))finishRecoveryNavigation(t);
           handleDnsFailure(t,s,uri,error);
           return null; // Keep Gecko's normal failure/security policy; never add certificate exceptions.
         }
-        @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){if(!liveTab(t)||tabs.size()>=12||!BrowserRules.webUrl(url))return null;Tab child=createTab(false,false);child.home=false;child.url=url;handler.post(()->select(child));return GeckoResult.fromValue(child.session);}
+        @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){
+          if(BrowserRules.externalLink(url)){requestAppLink(t,s,url,false);return null;}
+          if(!liveTab(t)||tabs.size()>=12||!BrowserRules.webUrl(url))return null;
+          Tab child=createTab(false,false);child.home=false;child.url=url;handler.post(()->select(child));return GeckoResult.fromValue(child.session);
+        }
       });
       t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
         @Override public void onTitleChange(GeckoSession s,String value){if(liveTab(t)&&!t.recovery.lost()&&!t.waitingRecoveryPage&&value!=null&&!value.isEmpty()){t.title=value;persistTabs();}}
@@ -602,7 +621,7 @@ public class MainActivity extends Activity {
       });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
         @Override public void onPageStart(GeckoSession s,String u){
-          if(!liveTab(t)||t.recovery.lost()||ignoreInitialBlank(t,u))return;
+          if(!liveTab(t)||t.recovery.lost()||(u!=null&&!BrowserRules.engineUrl(u))||ignoreInitialBlank(t,u))return;
           if(BrowserRules.webUrl(u))finishRecoveryNavigation(t);
           t.wasOpened=true;t.scrollY=0;
           if(t==active){displayGeneration++;gecko.cancelPull();resetScrollChrome();}
@@ -640,6 +659,37 @@ public class MainActivity extends Activity {
       if(open){t.session.open(runtime);t.wasOpened=true;}
       if(select&&open){t.home=false;t.url=homeUrl;t.title=shortcutName(homeUrl);t.progress=1;select(t);if(extensionsBusyFor(homeUrl)||captureBusy)t.pendingUrl=homeUrl;else go(homeUrl);}
       else if(select)select(t);else sync();persistTabs();return t;
+    }
+    // Android app links are not browser documents. Keep the current Gecko tab,
+    // and rebuild a minimal BROWSABLE intent rather than trusting URI extras.
+    private void requestAppLink(Tab t,GeckoSession session,String url,boolean userGesture){
+      if(!foregroundReady()||!liveTab(t)||active!=t||t.session!=session||!session.isOpen()
+        ||gecko.getSession()!=session||!t.appLinkGesture.claim(url,userGesture,SystemClock.uptimeMillis()))return;
+      final String origin=t.url;
+      handler.post(()->{
+        if(!foregroundReady()||!liveTab(t)||active!=t||t.session!=session||!session.isOpen()
+          ||gecko.getSession()!=session||!Objects.equals(origin,t.url))return;
+        final Intent target;
+        try{
+          if("intent".equals(BrowserRules.scheme(url))){
+            Intent parsed=Intent.parseUri(url,Intent.URI_INTENT_SCHEME);
+            Uri data=parsed.getData();String pkg=parsed.getPackage();
+            if(pkg!=null&&(!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")||getPackageName().equals(pkg)))return;
+            if(data==null||!BrowserRules.safeIntentData(data.toString(),pkg!=null)){
+              toast("연결할 앱 주소가 올바르지 않습니다.");return;
+            }
+            target=new Intent(Intent.ACTION_VIEW,data).addCategory(Intent.CATEGORY_BROWSABLE);
+            if(pkg!=null)target.setPackage(pkg);
+          }else{
+            target=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+          }
+        }catch(RuntimeException|java.net.URISyntaxException e){toast("연결할 앱 주소가 올바르지 않습니다.");return;}
+        // The user's tap is the authorization; do not show a browser confirmation.
+        // No fallback navigation: even if the app is absent, retain this page.
+        try{startActivity(target);}
+        catch(ActivityNotFoundException e){toast("연결할 앱이 설치되어 있지 않습니다.");}
+        catch(SecurityException e){toast("안전하게 연결할 수 없는 앱 주소입니다.");}
+      });
     }
     private boolean ignoreInitialBlank(Tab t,String url){
       return ("about:blank".equals(url)&&(t.pendingUrl!=null||t.waitingRecoveryPage))
@@ -905,6 +955,7 @@ public class MainActivity extends Activity {
       private TabSessionBinding.PullGesture pull;
       private Tab target,loadingTab;
       private int generation;
+      private float tapX,tapY;private long tapStarted;private boolean appTap;
       private final Runnable loadingTimeout=()->stopPullLoading(loadingTab);
       PullRefreshView(){super(MainActivity.this);}
       private void cancelPull(){pull=null;target=null;if(loadingTab==null&&pullIndicator!=null)pullIndicator.hide();}
@@ -940,6 +991,7 @@ public class MainActivity extends Activity {
         observeChromeGesture(this,e);
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
+          appTap=e.getPointerCount()==1;tapX=e.getRawX();tapY=e.getRawY();tapStarted=SystemClock.uptimeMillis();
           cancelPull();
           if(e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER||!canPullRefresh(active))return super.onTouchEvent(e);
           final TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(e.getX(),e.getY(),dp(88),ViewConfiguration.get(MainActivity.this).getScaledTouchSlop());
@@ -955,6 +1007,14 @@ public class MainActivity extends Activity {
             updatePullVisual(g);finishPull(g);
           }),error->runOnUiThread(()->{if(pull==g)cancelPull();}));
           return true;
+        }
+        float tapSlop=ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+        if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1
+           ||Math.abs(e.getRawX()-tapX)>tapSlop||Math.abs(e.getRawY()-tapY)>tapSlop)appTap=false;
+        if(action==MotionEvent.ACTION_UP){
+          long now=SystemClock.uptimeMillis();
+          if(appTap&&now-tapStarted<=700L&&this==gecko&&foregroundReady()&&liveTab(active)&&getSession()==active.session)active.appLinkGesture.tapped(now);
+          appTap=false;
         }
         TabSessionBinding.PullGesture g=pull;
         if(g!=null){
@@ -1028,7 +1088,7 @@ public class MainActivity extends Activity {
       if(!liveTab(t))return;
       gecko.resetPullVisual();displayGeneration++;hideKey();Tab previous=active;
       if(previous!=null&&previous!=t){
-        previous.restoreWatchdog.disarm();captureTabPreview(previous);
+        previous.restoreWatchdog.disarm();previous.appLinkGesture.clear();captureTabPreview(previous);
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
         if(previous.session.isOpen())runtime.getWebExtensionController().setTabActive(previous.session,false);
       }
@@ -1875,7 +1935,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause(){
       foregroundDisplay.pause();displayGeneration++;applyChromeVisibility();
-      if(active!=null)active.restoreWatchdog.disarm();persistTabs();
+      if(active!=null){active.restoreWatchdog.disarm();active.appLinkGesture.clear();}persistTabs();
       if(gecko!=null)gecko.resetPullVisual();scrollChrome.cancelGesture();
       super.onPause();
     }

@@ -27,6 +27,21 @@ final class BrowserRulesTest {
   if (!BrowserRules.siteName("https://m.cafe.naver.com/abc","글 제목").equals("네이버 카페")) throw new AssertionError("Naver Cafe");
   if (!BrowserRules.siteName("https://quasarzone.com/bbs/123","글 제목").equals("퀘이사존")) throw new AssertionError("Quasarzone");
   if (!BrowserRules.siteName("https://www.algumon.com/","글 제목").equals("알구몬")) throw new AssertionError("Algumon");
-  System.out.println("BrowserRules: 26 assertions passed");
+  if(!BrowserRules.externalLink("kakaotalk://kakaopay/offline"))throw new AssertionError("KakaoPay deep link");
+  if(!BrowserRules.externalLink("intent://pay#Intent;scheme=kakaotalk;package=com.kakao.talk;end"))throw new AssertionError("intent link");
+  if(!BrowserRules.externalLink("tel:01012345678")||!BrowserRules.externalLink("mailto:test@example.com"))throw new AssertionError("standard app links");
+  for(String value:new String[]{"file:///etc/passwd","content://contacts/1","javascript:alert(1)","about:blank","moz-extension://abc/options.html","https://example.com/","data:text/plain,hello","android-app://example","intent:"})if(BrowserRules.externalLink(value))throw new AssertionError("internal/invalid scheme: "+value);
+  if(!BrowserRules.engineUrl("https://example.com")||!BrowserRules.engineUrl("about:blank")||BrowserRules.engineUrl("kakaotalk://kakaopay/offline"))throw new AssertionError("engine app URL separation");
+  if(!BrowserRules.engineUrl("data:text/plain,"+"a".repeat(20000)))throw new AssertionError("long data URI");
+  if(BrowserRules.externalLink("moz-test:internal")||BrowserRules.externalLink("filesystem:https://example.com/a"))throw new AssertionError("internal schemes");
+  if(!BrowserRules.safeIntentData("kakaotalk://kakaopay/offline",false)||BrowserRules.safeIntentData("intent://nested",true)||BrowserRules.safeIntentData("content://contacts/1",true))throw new AssertionError("sanitized intent data");
+  if(BrowserRules.safeIntentData("https://example.com",false)||!BrowserRules.safeIntentData("https://example.com",true))throw new AssertionError("package required for web app intent");
+  BrowserRules.AppLinkGesture gate=new BrowserRules.AppLinkGesture();String app="kakaotalk://kakaopay/offline";
+  if(gate.claim(app,false,100))throw new AssertionError("no unsolicited app link");
+  gate.tapped(200);if(!gate.claim(app,false,240)||gate.claim(app,true,250)||gate.claim("kakaopay://pay",true,251))throw new AssertionError("gesture and deduplication");
+  gate.tapped(2500);if(gate.claim("kakaopay://pay",false,8000))throw new AssertionError("expired tap");
+  if(!gate.claim(app,true,9000))throw new AssertionError("Gecko user gesture");
+  gate.tapped(10000);gate.clear();if(gate.claim(app,false,10001))throw new AssertionError("pause cancels gesture");
+  System.out.println("BrowserRules and external app-link checks passed");
  }
 }
