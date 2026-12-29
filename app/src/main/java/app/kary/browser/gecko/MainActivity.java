@@ -1,6 +1,8 @@
 package app.kary.browser.gecko;
 
 import android.app.*;
+import android.animation.ValueAnimator;
+import android.view.animation.PathInterpolator;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -69,7 +71,10 @@ public class MainActivity extends Activity {
     private ResponsiveLayout responsive,tabLayout;
     private final Set<Dialog> responsiveSheets=Collections.newSetFromMap(new WeakHashMap<Dialog,Boolean>());
     private final Runnable resizeUi=this::refreshResponsiveLayout;
-    private FrameLayout content;
+    private FrameLayout content,topChromeSlot,bottomChromeSlot;
+    private LinearLayout topChrome;
+    private ValueAnimator chromeAnimator;
+    private float chromeFraction=1f,chromeTarget=1f;
     private PullRefreshView gecko;
     private PullRefreshIndicator pullIndicator;
     private View homePanel;
@@ -170,15 +175,49 @@ public class MainActivity extends Activity {
       tabletNavRight.setVisibility(tabletToolbar?View.VISIBLE:View.GONE);
       applyChromeVisibility();
     }
-    private void applyChromeVisibility(){
-      if(top==null||bottom==null||progress==null)return;
-      boolean hidden=fullscreen||scrollChrome.hidden();
-      top.setVisibility(hidden?View.GONE:View.VISIBLE);
-      bottom.setVisibility(hidden||tabletToolbar?View.GONE:View.VISIBLE);
-      progress.setVisibility(hidden?View.GONE:View.VISIBLE);
+    private void cancelChromeAnimation(){
+      ValueAnimator previous=chromeAnimator;chromeAnimator=null;
+      if(previous!=null){previous.removeAllUpdateListeners();previous.cancel();}
+    }
+    private void setChromeSlotHeight(FrameLayout slot,int pixels){
+      ViewGroup.LayoutParams p=slot.getLayoutParams();
+      if(p.height!=pixels){p.height=pixels;slot.setLayoutParams(p);}
+      int visibility=pixels==0?View.GONE:View.VISIBLE;
+      if(slot.getVisibility()!=visibility)slot.setVisibility(visibility);
+      slot.setImportantForAccessibility(pixels==0?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+    private void setChromeFraction(float fraction){
+      if(topChromeSlot==null||bottomChromeSlot==null||topChrome==null)return;
+      chromeFraction=TabSessionBinding.ChromeMotion.clamp(fraction);
+      int topPixels=top.getLayoutParams().height+progress.getLayoutParams().height;
+      int bottomPixels=tabletToolbar?0:bottom.getLayoutParams().height;
+      if(topChrome.getLayoutParams().height!=topPixels){
+        ViewGroup.LayoutParams p=topChrome.getLayoutParams();p.height=topPixels;topChrome.setLayoutParams(p);
+      }
+      // The bars retain their natural measurements inside clipped slots, so text
+      // and buttons slide rather than shrink while the page gains viewport space.
+      setChromeSlotHeight(topChromeSlot,TabSessionBinding.ChromeMotion.visiblePixels(topPixels,chromeFraction));
+      setChromeSlotHeight(bottomChromeSlot,TabSessionBinding.ChromeMotion.visiblePixels(bottomPixels,chromeFraction));
+    }
+    private void applyChromeVisibility(){applyChromeVisibility(false);}
+    private void applyChromeVisibility(boolean animate){
+      if(topChromeSlot==null||bottomChromeSlot==null||progress==null)return;
+      float target=fullscreen||scrollChrome.hidden()?0f:1f;
+      if(animate&&chromeAnimator!=null&&chromeAnimator.isRunning()&&target==chromeTarget)return;
+      cancelChromeAnimation();chromeTarget=target;
+      if(!animate||closing||!foreground||!hasWindowFocus()||!root.isLaidOut()
+        ||!ValueAnimator.areAnimatorsEnabled()||chromeFraction==target){
+        setChromeFraction(target);return;
+      }
+      // Reverse from the currently displayed height, not the previous endpoint.
+      ValueAnimator animation=ValueAnimator.ofFloat(chromeFraction,target);
+      chromeAnimator=animation;animation.setDuration(TabSessionBinding.ChromeMotion.durationMs(chromeFraction,target));
+      animation.setInterpolator(new PathInterpolator(.2f,0f,.15f,1f));
+      animation.addUpdateListener(a->{if(chromeAnimator==a&&!closing)setChromeFraction((Float)a.getAnimatedValue());});
+      animation.start();
     }
     private void resetScrollChrome(){
-      if(scrollChrome.reset(active==null?0:active.scrollY))applyChromeVisibility();
+      scrollChrome.reset(active==null?0:active.scrollY);applyChromeVisibility();
     }
     private boolean canAutoHideChrome(Tab t){
       return liveTab(t)&&t==active&&!t.home&&!t.deferred&&t.pendingUrl==null
@@ -337,7 +376,10 @@ public class MainActivity extends Activity {
         @Override public void move(Tab from,Tab to){if(liveTab(from)&&liveTab(to)&&TabSessionBinding.moveTo(tabs,from,to)){persistTabs();if(tabsGrid!=null)renderTabGrid();}}
       });
       root.addView(tabletTabStrip,new LinearLayout.LayoutParams(-1,0));
-      top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));root.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
+      topChromeSlot=new FrameLayout(this);topChromeSlot.setClipChildren(true);topChromeSlot.setClipToPadding(true);
+      root.addView(topChromeSlot,new LinearLayout.LayoutParams(-1,dp(60)));
+      topChrome=column();topChromeSlot.addView(topChrome,new FrameLayout.LayoutParams(-1,dp(60),Gravity.BOTTOM));
+      top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));topChrome.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
       tabletNavLeft=row();tabletNavLeft.setVisibility(View.GONE);top.addView(tabletNavLeft,new LinearLayout.LayoutParams(-2,-1));
       LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
@@ -350,11 +392,15 @@ public class MainActivity extends Activity {
       shield=new ShieldControl();shield.setContentDescription("북마크");
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
-      progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
+      progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));topChrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
       content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
       gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
-      bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
+      bottomChromeSlot=new FrameLayout(this);bottomChromeSlot.setClipChildren(true);bottomChromeSlot.setClipToPadding(true);
+      bottomChromeSlot.setBackgroundColor(BG);bottomChromeSlot.setElevation(dp(3));
+      root.addView(bottomChromeSlot,new LinearLayout.LayoutParams(-1,dp(60)));
+      bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);
+      bottomChromeSlot.addView(bottom,new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goForward();}});
       homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
       root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)scheduleResizeUi();});
@@ -546,7 +592,7 @@ public class MainActivity extends Activity {
           t.scrollY=y;
           if(t!=active||gecko==null||gecko.getSession()!=s)return;
           if(y>0)gecko.cancelPull();
-          if(scrollChrome.update(y,canAutoHideChrome(t),SystemClock.uptimeMillis()))applyChromeVisibility();
+          if(scrollChrome.update(y,canAutoHideChrome(t),SystemClock.uptimeMillis()))applyChromeVisibility(true);
         }
       });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
@@ -1790,7 +1836,7 @@ public class MainActivity extends Activity {
       super.onResume();foregroundDisplay.resume();handler.post(this::restoreForegroundDisplay);
     }
     @Override protected void onPause(){
-      foregroundDisplay.pause();displayGeneration++;
+      foregroundDisplay.pause();displayGeneration++;applyChromeVisibility();
       if(active!=null)active.restoreWatchdog.disarm();persistTabs();
       if(gecko!=null)gecko.resetPullVisual();scrollChrome.cancelGesture();
       super.onPause();
@@ -1805,5 +1851,5 @@ public class MainActivity extends Activity {
     @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
     @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
-    @Override protected void onDestroy(){closing=true;if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
+    @Override protected void onDestroy(){closing=true;cancelChromeAnimation();if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
 }

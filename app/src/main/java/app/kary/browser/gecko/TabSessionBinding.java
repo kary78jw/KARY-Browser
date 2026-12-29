@@ -106,6 +106,16 @@ final class TabSessionBinding {
             hidden=direction>0;distance=0;return true;
         }
     }
+    // Motion and geometry are independent of the Gecko session lifecycle.
+    static final class ChromeMotion {
+        static float clamp(float fraction){return Math.max(0f,Math.min(1f,fraction));}
+        static int visiblePixels(int naturalPixels,float fraction){
+            return Math.round(Math.max(0,naturalPixels)*clamp(fraction));
+        }
+        static long durationMs(float from,float to){
+            return Math.max(80L,Math.round(220f*Math.abs(clamp(to)-clamp(from))));
+        }
+    }
     // A real Activity pause/resume (not a dialog focus change) requests exactly
     // one fresh display. Wait until both the Activity and its window are ready.
     static final class ForegroundDisplay {

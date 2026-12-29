@@ -46,6 +46,7 @@ public class TabSessionBindingTest {
         check(!TabSessionBinding.suspectDisplay(false,false,true));
         testPullGestures();
         testChromeScroll();
+        testChromeMotion();
         testForegroundRecovery();
         testRestoreWatchdog();
         System.out.println("Tab session binding, pull-refresh, scroll chrome and foreground recovery checks passed");
@@ -121,6 +122,18 @@ public class TabSessionBindingTest {
         check(!chrome.update(0,true,2310));
         check(chrome.update(32,true,2320)&&chrome.hidden());
         check(chrome.reset(32)&&!chrome.hidden());
+    }
+    private static void testChromeMotion(){
+        check(TabSessionBinding.ChromeMotion.visiblePixels(60,0f)==0);
+        check(TabSessionBinding.ChromeMotion.visiblePixels(60,.5f)==30);
+        check(TabSessionBinding.ChromeMotion.visiblePixels(60,1f)==60);
+        check(TabSessionBinding.ChromeMotion.visiblePixels(60,-1f)==0);
+        check(TabSessionBinding.ChromeMotion.visiblePixels(60,2f)==60);
+        check(TabSessionBinding.ChromeMotion.visiblePixels(0,.5f)==0);
+        check(TabSessionBinding.ChromeMotion.durationMs(0f,1f)==220);
+        check(TabSessionBinding.ChromeMotion.durationMs(1f,0f)==220);
+        check(TabSessionBinding.ChromeMotion.durationMs(.5f,1f)==110);
+        check(TabSessionBinding.ChromeMotion.durationMs(.9f,1f)==80);
     }
     private static void testForegroundRecovery(){
         TabSessionBinding.ForegroundDisplay resume=new TabSessionBinding.ForegroundDisplay();
