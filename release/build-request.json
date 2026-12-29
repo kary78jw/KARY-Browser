@@ -1,14 +1,15 @@
 {
-  "versionName": "2.0.19",
-  "versionCode": 20,
+  "versionName": "2.0.20",
+  "versionCode": 21,
   "request": "Owner-requested build and deployment",
   "changes": [
-    "Integrate update management into app information",
-    "Expand compact popups and remove dismiss controls",
-    "Pull to refresh at the top of a page and refresh on explicit tab selection",
-    "Medium-weight address field",
-    "Content-only offline saved page viewer, Back closes viewer and list, online/delete menu only",
-    "Keep individual bookmark management without clear-all"
+    "Rebind selected tabs to fresh native displays without navigating or reloading; preserve each live session",
+    "Unify bottom toolbar icon size and color",
+    "Restore updated Shield K launcher icon in original colors",
+    "Round popup and submenu corners consistently",
+    "Keep login cookies and site storage when deleting browsing history",
+    "Support Android autofill with the selected system provider",
+    "Show a simple mint rotating pull-to-refresh indicator"
   ],
   "attempt": 1
 }
