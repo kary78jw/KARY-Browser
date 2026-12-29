@@ -77,7 +77,8 @@ public class MainActivity extends Activity {
     private View shield;
     private TextView tabsButton,back,forward,homeButton,menuButton;
     private ProgressBar progress;
-    private boolean foreground=false,fullscreen=false,closing=false;
+    private boolean foreground=false,fullscreen=false,closing=false,imeVisible=false;
+    private final TabSessionBinding.ChromeScroll scrollChrome=new TabSessionBinding.ChromeScroll();
     private int previousOrientation;
     private JSONArray history,bookmarks,shortcuts;
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -164,9 +165,36 @@ public class MainActivity extends Activity {
       applyChromeVisibility();
     }
     private void applyChromeVisibility(){
-      top.setVisibility(fullscreen?View.GONE:View.VISIBLE);
-      bottom.setVisibility(fullscreen||tabletToolbar?View.GONE:View.VISIBLE);
-      progress.setVisibility(fullscreen?View.GONE:View.VISIBLE);
+      if(top==null||bottom==null||progress==null)return;
+      boolean hidden=fullscreen||scrollChrome.hidden();
+      top.setVisibility(hidden?View.GONE:View.VISIBLE);
+      bottom.setVisibility(hidden||tabletToolbar?View.GONE:View.VISIBLE);
+      progress.setVisibility(hidden?View.GONE:View.VISIBLE);
+    }
+    private void resetScrollChrome(){
+      if(scrollChrome.reset(active==null?0:active.scrollY))applyChromeVisibility();
+    }
+    private boolean canAutoHideChrome(Tab t){
+      return liveTab(t)&&t==active&&!t.home&&!t.deferred&&t.pendingUrl==null
+        &&BrowserRules.webUrl(t.url)&&!fullscreen&&!imeVisible&&foreground&&hasWindowFocus()
+        &&tabsDialog==null&&address!=null&&!address.hasFocus()
+        &&gecko!=null&&gecko.getSession()==t.session&&gecko.getVisibility()==View.VISIBLE;
+    }
+    private void observeChromeGesture(PullRefreshView source,MotionEvent e){
+      if(source!=gecko)return;
+      if(!canAutoHideChrome(active)){scrollChrome.cancelGesture();return;}
+      int action=e.getActionMasked();
+      if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1){
+        scrollChrome.cancelGesture();return;
+      }
+      if(e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER){scrollChrome.cancelGesture();return;}
+      float slop=ViewConfiguration.get(this).getScaledTouchSlop();
+      // Screen coordinates stay stable when the address bar is removed mid-swipe.
+      if(action==MotionEvent.ACTION_DOWN)scrollChrome.begin(e.getRawX(),e.getRawY());
+      else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
+        scrollChrome.move(e.getRawX(),e.getRawY(),slop);
+        if(action==MotionEvent.ACTION_UP)scrollChrome.end(SystemClock.uptimeMillis());
+      }
     }
     private void widthControl(View view,int width){
       if(view==null)return;ViewGroup.LayoutParams p=view.getLayoutParams();
@@ -174,6 +202,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration newConfig){
       super.onConfigurationChanged(newConfig);
+      resetScrollChrome();
       if(root!=null)root.requestApplyInsets();
       scheduleResizeUi();
     }
@@ -273,7 +302,14 @@ public class MainActivity extends Activity {
       root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
       if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
       setContentView(root);
-      root.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);}else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
+      root.setOnApplyWindowInsetsListener((v,i)->{
+        if(Build.VERSION.SDK_INT>=30){
+          imeVisible=i.isVisible(WindowInsets.Type.ime());if(imeVisible)resetScrollChrome();
+          android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+          v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);
+        }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
+        return i;
+      });
       bars(false);
       tabletTabStrip=new TabletTabStrip<>(this,new TabletTabStrip.Adapter<Tab>(){
         @Override public String title(Tab t){return t.home?"새 탭":BrowserRules.siteName(t.url,t.title);}
@@ -466,10 +502,16 @@ public class MainActivity extends Activity {
         @Override public void onCrash(GeckoSession s){if(!liveTab(t))return;toast("페이지 엔진이 종료되었습니다. 새 탭에서 다시 열어 주세요.");handler.post(()->closeTab(t));}
       });
       t.session.setScrollDelegate(new GeckoSession.ScrollDelegate(){
-        @Override public void onScrollChanged(GeckoSession s,int x,int y){if(liveTab(t)){t.scrollY=y;if(t==active&&y>0&&gecko!=null)gecko.cancelPull();}}
+        @Override public void onScrollChanged(GeckoSession s,int x,int y){
+          if(!liveTab(t))return;
+          t.scrollY=y;
+          if(t!=active||gecko==null||gecko.getSession()!=s)return;
+          if(y>0)gecko.cancelPull();
+          if(scrollChrome.update(y,canAutoHideChrome(t),SystemClock.uptimeMillis()))applyChromeVisibility();
+        }
       });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
-        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active){displayGeneration++;gecko.cancelPull();}t.scrollY=0;t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
+        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;t.scrollY=0;if(t==active){displayGeneration++;gecko.cancelPull();resetScrollChrome();}t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t))return;t.progress=p;sync();}
         @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;gecko.stopPullLoading(t);if(success)t.dnsAttempt.complete();if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
       });
@@ -675,6 +717,7 @@ public class MainActivity extends Activity {
         if(!reloadTab(t,true))stopPullLoading(t);
       }
       @Override public boolean onTouchEvent(MotionEvent e){
+        observeChromeGesture(this,e);
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
           cancelPull();
@@ -717,7 +760,7 @@ public class MainActivity extends Activity {
       try{
         boolean changed=TabSessionBinding.switchDisplay(old.getSession(),target,force,
           ()->{
-            old.resetPullVisual();old.setVisibility(View.INVISIBLE);
+            old.resetPullVisual();scrollChrome.cancelGesture();old.setVisibility(View.INVISIBLE);
             try{if(old.getSession()!=null)old.releaseSession();}
             catch(RuntimeException e){android.util.Log.w("KaryBrowser","Unable to release old tab surface",e);}
             // Remove the former SurfaceView before attaching the target session.
@@ -769,7 +812,7 @@ public class MainActivity extends Activity {
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
         if(previous.session.isOpen())runtime.getWebExtensionController().setTabActive(previous.session,false);
       }
-      active=t;boolean attached=true;
+      active=t;resetScrollChrome();boolean attached=true;
       if(t.home||t.deferred){
         bindTabDisplay(null,false);
         if(t.deferred)showDeferredPanel(t);else if(homePanel==null||previous!=t)showHomePanel();
@@ -982,8 +1025,8 @@ public class MainActivity extends Activity {
       }catch(Exception e){return false;}
     }
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||!isHomePage(active))go(homeUrl);}
-    private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
-    private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
+    private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;resetScrollChrome();if(!active.home&&active.back){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
+    private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;resetScrollChrome();if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
     private void presentAddress(boolean editing){
       if(address==null)return;
       String url=active==null||active.home?"":active.url;
@@ -1307,7 +1350,7 @@ public class MainActivity extends Activity {
     // Persist the reset marker first, so interrupted deletion never restores old tabs on launch.
     private void clearBrowsingData(){
       if(closing||clearingBrowsingData)return;
-      clearingBrowsingData=true;gecko.resetPullVisual();displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
+      clearingBrowsingData=true;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
       SharedPreferences.Editor reset=prefs.edit().putBoolean(RESET_PENDING,true).putBoolean(BLANK_AFTER_RESET,true).remove("history");
       try{if(!tabs.isEmpty())saveTabSnapshot(reset,true);}catch(JSONException e){clearingBrowsingData=false;showResetFailure();return;}
       boolean committed=reset.commit();
@@ -1540,7 +1583,7 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
     @Override public void onWindowFocusChanged(boolean focused){
       super.onWindowFocusChanged(focused);
-      if(!focused&&gecko!=null)gecko.resetPullVisual();
+      if(!focused&&gecko!=null){gecko.resetPullVisual();scrollChrome.cancelGesture();}
       if(focused&&!closing)handler.post(()->{
         if(!hasWindowFocus()||closing)return;
         boolean returning=overviewReturn;
@@ -1557,7 +1600,7 @@ public class MainActivity extends Activity {
       });
     }
     @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home&&active.session.isOpen())active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
-    @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
+    @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
     @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
     @Override protected void onDestroy(){closing=true;if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}

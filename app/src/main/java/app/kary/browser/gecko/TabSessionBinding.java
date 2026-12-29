@@ -51,6 +51,61 @@ final class TabSessionBinding {
         }
         boolean ready(){return released&&decided&&allowed&&!cancelled&&dy>=threshold&&Math.abs(dx)<=dy*.75f;}
     }
+    // Scroll chrome follows actual root-page scroll only during a vertical touch
+    // gesture (or its short inertial continuation). Viewport relayout, navigation,
+    // horizontal drags and zoom must not accidentally hide or reveal the bars.
+    static final class ChromeScroll {
+        private static final int HIDE_DISTANCE=28, SHOW_DISTANCE=14;
+        private static final long FLING_WINDOW_MS=1200;
+        private boolean hidden,tracking,vertical;
+        private int lastY,direction,distance;
+        private float startX,startY,lastTouchY,reversal;
+        private long flingUntil;
+        boolean hidden(){return hidden;}
+        boolean reset(int y){
+            boolean changed=hidden;hidden=false;lastY=Math.max(0,y);cancelGesture();return changed;
+        }
+        void cancelGesture(){
+            tracking=false;vertical=false;direction=0;distance=0;reversal=0;flingUntil=0;
+        }
+        void begin(float x,float y){
+            cancelGesture();tracking=true;startX=x;startY=y;lastTouchY=y;
+        }
+        void move(float x,float y,float slop){
+            if(!tracking)return;
+            float dy=y-lastTouchY;lastTouchY=y;
+            if(!vertical){
+                float ax=Math.abs(x-startX),ay=Math.abs(y-startY);
+                if(ax>slop&&ax>ay){cancelGesture();return;}
+                if(ay<=slop||ay<=ax)return;
+                vertical=true;direction=y<startY?1:-1;return;
+            }
+            if(dy==0)return;
+            int next=dy<0?1:-1;
+            if(next==direction){reversal=0;return;}
+            reversal+=Math.abs(dy);
+            if(reversal>=slop){direction=next;distance=0;reversal=0;}
+        }
+        void end(long now){
+            if(!tracking)return;
+            tracking=false;flingUntil=now+FLING_WINDOW_MS;
+        }
+        // y is Gecko's root page offset, not the touch point or view height.
+        boolean update(int y,boolean eligible,long now){
+            if(!eligible)return reset(y);
+            int next=Math.max(0,y),delta=next-lastY;lastY=next;
+            if(next==0){boolean changed=hidden;hidden=false;distance=0;return changed;}
+            if(delta==0)return false;
+            if(direction==0||(!tracking&&now>flingUntil)||Integer.signum(delta)!=direction){
+                distance=0;return false;
+            }
+            if(hidden==(direction>0))return false;
+            int threshold=hidden?SHOW_DISTANCE:HIDE_DISTANCE;
+            distance=(int)Math.min(threshold,(long)distance+Math.abs((long)delta));
+            if(distance<threshold)return false;
+            hidden=direction>0;distance=0;return true;
+        }
+    }
     // Native display surfaces are never recycled across session boundaries.
     // A forced rebind also replaces the surface for an already-selected tab.
     static <S> boolean switchDisplay(S displayed,S target,boolean force,Runnable discard,Consumer<S> install) {

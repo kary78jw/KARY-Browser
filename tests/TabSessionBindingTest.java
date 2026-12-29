@@ -45,7 +45,8 @@ public class TabSessionBindingTest {
         check(!TabSessionBinding.suspectDisplay(false,true,false));
         check(!TabSessionBinding.suspectDisplay(false,false,true));
         testPullGestures();
-        System.out.println("Tab session binding and pull-refresh checks passed");
+        testChromeScroll();
+        System.out.println("Tab session binding, pull-refresh and scroll chrome checks passed");
     }
     private static void testPullGestures(){
         TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(20,30,88,8);
@@ -69,6 +70,55 @@ public class TabSessionBindingTest {
         g.resolve(true);g.move(150,50);check(g.visualFraction()==0f);
         g.move(20,150);check(g.visualFraction()==0f);
 
+    }
+    private static void testChromeScroll(){
+        TabSessionBinding.ChromeScroll chrome=new TabSessionBinding.ChromeScroll();
+        // Programmatic scrolling or restoring a tab cannot hide the controls.
+        check(!chrome.update(100,true,100)&&!chrome.hidden());
+        chrome.begin(100,200);chrome.move(101,197,8);
+        check(!chrome.update(112,true,110)&&!chrome.hidden());
+        chrome.move(102,171,8);
+        check(!chrome.update(130,true,125)&&!chrome.hidden());
+        check(chrome.update(142,true,140)&&chrome.hidden());
+        // Any viewport relayout after hiding may change scroll offset, but it
+        // cannot reverse the user's current gesture and reveal the controls.
+        check(!chrome.update(130,true,150)&&chrome.hidden());
+        chrome.move(102,174,8);check(!chrome.update(125,true,155)&&chrome.hidden());
+        chrome.move(103,191,8);
+        check(!chrome.update(120,true,160)&&chrome.hidden());
+        check(chrome.update(111,true,170)&&!chrome.hidden());
+        // Fling continues the same scroll direction after the finger is lifted.
+        chrome.begin(100,200);chrome.move(100,170,8);chrome.end(200);
+        check(chrome.update(160,true,800)&&chrome.hidden());
+        check(chrome.update(0,true,900)&&!chrome.hidden());
+        chrome.reset(0);chrome.begin(100,200);chrome.move(100,150,8);chrome.end(1000);
+        check(!chrome.update(100,true,2201)&&!chrome.hidden());
+        // Horizontal swipe and multitouch cancellation do not affect chrome.
+        chrome.begin(100,200);chrome.move(140,197,8);chrome.move(140,120,8);
+        check(!chrome.update(140,true,2210)&&!chrome.hidden());
+        chrome.begin(100,200);chrome.move(100,160,8);chrome.cancelGesture();
+        check(!chrome.update(200,true,2220)&&!chrome.hidden());
+        // New tabs, new documents, fullscreen, and keyboard focus restore bars.
+        chrome.begin(100,200);chrome.move(100,160,8);
+        check(chrome.update(250,true,2230)&&chrome.hidden());
+        check(chrome.reset(70)&&!chrome.hidden());
+        check(!chrome.update(300,true,2240)&&!chrome.hidden());
+        chrome.begin(100,200);chrome.move(100,150,8);
+        check(chrome.update(340,true,2250)&&chrome.hidden());
+        check(chrome.update(350,false,2260)&&!chrome.hidden());
+        check(!chrome.update(400,true,2270)&&!chrome.hidden());
+        // Tiny reversals and zero-delta layout callbacks are ignored.
+        chrome.begin(100,200);chrome.move(100,170,8);
+        check(chrome.update(440,true,2280)&&chrome.hidden());
+        chrome.move(100,174,8);check(!chrome.update(436,true,2290)&&chrome.hidden());
+        check(!chrome.update(436,true,2291)&&chrome.hidden());
+        check(chrome.update(0,true,2300)&&!chrome.hidden());
+        // A renewed upward gesture at the page top can hide chrome again;
+        // the top callback does not cancel the actual vertical gesture.
+        chrome.begin(100,200);chrome.move(100,150,8);
+        check(!chrome.update(0,true,2310));
+        check(chrome.update(32,true,2320)&&chrome.hidden());
+        check(chrome.reset(32)&&!chrome.hidden());
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }
