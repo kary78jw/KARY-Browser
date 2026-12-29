@@ -60,18 +60,55 @@ final class BrowserRules {
   String s=scheme(value);
   return (externalLink(value)&&!s.equals("intent"))||(explicitPackage&&webUrl(value));
  }
- // One genuine gesture can authorize one external app launch. Delayed redirects
- // may consume a recent tap; background or automatic requests cannot.
+ // Only clean HTTPS URLs can be offered to Android's default app-link resolver.
+ static boolean httpsAppLink(String url){
+  try{URI u=new URI(url);return "https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null
+    &&u.getRawUserInfo()==null&&u.getPort()<=65535&&url.length()<=16384;}catch(Exception e){return false;}
+ }
+ static String bridgeHost(String url){
+  if(!httpsAppLink(url))return "";
+  try{String h=new URI(url).getHost().toLowerCase(Locale.ROOT);
+   return h.endsWith(".airbridge.io")?h:"";}catch(Exception e){return "";}
+ }
+ // One genuine gesture authorizes a bounded navigation chain and at most one app.
+ // Airbridge's delayed script redirects get a longer, origin-bound window.
  static final class AppLinkGesture {
-  private long tap=-1,lastRequest=-1;
-  
-  void tapped(long now){tap=now;}
-  void clear(){tap=-1;}
-  boolean claim(String uri,boolean userGesture,long now){
-   boolean recentlyTapped=tap>=0&&now>=tap&&now-tap<=5000L;
-   if(!externalLink(uri)||(!userGesture&&!recentlyTapped))return false;
-   if(lastRequest>=0&&now>=lastRequest&&now-lastRequest<1200L)return false;
-   tap=-1;lastRequest=now;return true;
+  private long tap=-1,lastRequest=-1,redirectUntil=-1,bridgeUntil=-1,newWindowUntil=-1;
+  private String bridge="",newWindow="";
+  void tapped(long now){clear();tap=now;}
+  void clear(){tap=-1;redirectUntil=-1;bridgeUntil=-1;bridge="";newWindow="";newWindowUntil=-1;}
+  private boolean recentlyTapped(long now){return tap>=0&&now>=tap&&now-tap<=5000L;}
+  private boolean within(long deadline,long now){return deadline>=0&&now>=0&&now<=deadline;}
+  private boolean ready(long now){return lastRequest<0||now<lastRequest||now-lastRequest>=1200L;}
+  private boolean fromBridge(String origin,long now){return within(bridgeUntil,now)&&!bridge.isEmpty()&&bridge.equals(bridgeHost(origin));}
+  boolean allowWeb(String uri,String origin,boolean gesture,boolean redirect,long now){
+   if(!httpsAppLink(uri)||!ready(now))return false;
+   boolean fresh=gesture||recentlyTapped(now);
+   boolean continued=redirect&&within(redirectUntil,now);
+   boolean bridgeContinuation=fromBridge(origin,now);
+   if(!fresh&&!continued&&!bridgeContinuation)return false;
+   if(fresh&&!within(redirectUntil,now))redirectUntil=now+10000L;
+   String h=bridgeHost(uri);
+   if(!h.isEmpty()&&(fresh||continued)&&!within(bridgeUntil,now)){bridge=h;bridgeUntil=now+15000L;}
+   return true;
+  }
+  void rememberNewWindow(String uri,long now){newWindow=uri;newWindowUntil=now+5000L;}
+  void transferTo(AppLinkGesture child,String uri,long now){
+   if(!httpsAppLink(uri)||!ready(now))return;
+   boolean fresh=recentlyTapped(now);
+   boolean pending=uri.equals(newWindow)&&within(newWindowUntil,now);
+   if(!fresh&&!pending)return;
+   child.tap=fresh?tap:now;
+   child.redirectUntil=within(redirectUntil,now)?redirectUntil:now+10000L;
+   String h=bridgeHost(uri);
+   if(!h.isEmpty()){child.bridge=h;child.bridgeUntil=h.equals(bridge)&&within(bridgeUntil,now)?bridgeUntil:now+15000L;}
+   clear();
+  }
+  void launched(long now){clear();lastRequest=now;}
+  boolean claim(String uri,boolean userGesture,long now){return claim(uri,"",userGesture,now);}
+  boolean claim(String uri,String origin,boolean userGesture,long now){
+   if(!externalLink(uri)||!ready(now)||(!userGesture&&!recentlyTapped(now)&&!fromBridge(origin,now)))return false;
+   launched(now);return true;
   }
  }
  // Compact address display only. Never use this value to navigate or persist tabs.

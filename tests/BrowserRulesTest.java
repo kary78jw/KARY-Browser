@@ -42,6 +42,27 @@ final class BrowserRulesTest {
   gate.tapped(2500);if(gate.claim("kakaopay://pay",false,8000))throw new AssertionError("expired tap");
   if(!gate.claim(app,true,9000))throw new AssertionError("Gecko user gesture");
   gate.tapped(10000);gate.clear();if(gate.claim(app,false,10001))throw new AssertionError("pause cancels gesture");
+  String bridge="https://ohouse.airbridge.io/track?x=1",appUrl="https://ohou.se/productions/1",deep="ohouse://productions/1";
+  if(!BrowserRules.httpsAppLink(bridge)||!BrowserRules.bridgeHost(bridge).equals("ohouse.airbridge.io"))throw new AssertionError("Airbridge link");
+  for(String bad:new String[]{"https://ohouse.airbridge.io.evil.example/","https://ohouse.airbridge.io@evil.example/","http://ohouse.airbridge.io/","https://evil.example/?ohouse.airbridge.io"})if(!BrowserRules.bridgeHost(bad).isEmpty())throw new AssertionError("bridge origin spoof");
+  if(BrowserRules.httpsAppLink("https://a@host.example/")||BrowserRules.httpsAppLink("https://host.example:99999/")||BrowserRules.httpsAppLink("http://host.example/"))throw new AssertionError("unsafe HTTPS handoff");
+  BrowserRules.AppLinkGesture g=new BrowserRules.AppLinkGesture();
+  if(g.allowWeb(bridge,"https://example.com",false,true,100))throw new AssertionError("automatic bridge");
+  if(!g.allowWeb(bridge,"https://example.com",true,false,200))throw new AssertionError("user bridge");
+  if(g.claim(deep,"https://evil.example",false,7000))throw new AssertionError("unrelated origin");
+  if(!g.allowWeb(appUrl,bridge,false,false,7000))throw new AssertionError("delayed script HTTPS app link");
+  if(!g.claim(deep,bridge,false,8000)||g.claim(deep,bridge,false,9000))throw new AssertionError("delayed custom app launch once");
+  g=new BrowserRules.AppLinkGesture();
+  if(!g.allowWeb("https://example.com/a","",true,false,100)||!g.allowWeb(bridge,"https://example.com/a",false,true,7000))throw new AssertionError("redirect chain");
+  if(g.claim(deep,bridge,false,23000))throw new AssertionError("expired bridge");
+  g=new BrowserRules.AppLinkGesture();BrowserRules.AppLinkGesture child=new BrowserRules.AppLinkGesture();
+  if(!g.allowWeb(bridge,"",true,false,100))throw new AssertionError("new window gesture");
+  g.rememberNewWindow(bridge,100);g.transferTo(child,bridge,200);
+  if(g.claim(deep,bridge,false,7000)||!child.claim(deep,bridge,false,7000))throw new AssertionError("one-time child gesture");
+  g=new BrowserRules.AppLinkGesture();g.allowWeb(bridge,"",true,false,100);g.clear();
+  if(g.allowWeb(appUrl,bridge,false,false,300)||g.claim(deep,bridge,false,300))throw new AssertionError("background cancels bridge");
+  g=new BrowserRules.AppLinkGesture();g.allowWeb(bridge,"",true,false,100);g.launched(200);
+  if(g.allowWeb(appUrl,bridge,false,true,300)||g.claim(deep,bridge,false,300))throw new AssertionError("verified HTTPS launch consumes permission");
   System.out.println("BrowserRules and external app-link checks passed");
  }
 }

@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
       final BrowserRules.AppLinkGesture appLinkGesture=new BrowserRules.AppLinkGesture();
       GeckoSession.SessionState lastSessionState; // RAM only; never store form/session state on disk.
       boolean waitingRecoveryPage,verifyAfterLoad,wasOpened;
-      String url="",title="새 탭",mediaTitle="",pendingUrl=null;
+      String url="",title="새 탭",mediaTitle="",pendingUrl=null,bridgeReturnUrl="";
       boolean home=true,back=false,forward=false,playing=false,desktop=false,deferred=false;
       int progress=0,scrollY=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage="",siteIconPng=""; int previewGeneration=0;
     }
@@ -600,25 +600,35 @@ public class MainActivity extends Activity {
         @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){
           String u=r.uri;
           if(liveTab(t)&&BrowserRules.engineUrl(u)){
+            if(appLinkForeground(t,s)){
+              long now=SystemClock.uptimeMillis();
+              String origin=appLinkOrigin(t,r.triggerUri);
+              if(t.appLinkGesture.allowWeb(u,origin,r.hasUserGesture,r.isRedirect,now)){
+                if(!BrowserRules.bridgeHost(u).isEmpty()&&BrowserRules.bridgeHost(t.url).isEmpty())
+                  t.bridgeReturnUrl=BrowserRules.webUrl(t.url)?t.url:"";
+                if(tryOpenVerifiedAppLink(t,u,now))return GeckoResult.fromValue(AllowOrDeny.DENY);
+                if(r.target==GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)t.appLinkGesture.rememberNewWindow(u,now);
+              }
+            }
             if(BrowserRules.webUrl(u)&&r.target!=GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)
               t.dnsAttempt.requested(u,dnsPolicy.active,r.isRedirect,r.isDirectNavigation,r.hasUserGesture);
             return null;
           }
-          if(BrowserRules.externalLink(u))requestAppLink(t,s,u,r.hasUserGesture);
+          if(BrowserRules.externalLink(u))requestAppLink(t,s,u,r.hasUserGesture,r.triggerUri);
           return GeckoResult.fromValue(AllowOrDeny.DENY);
         }
         @Override public GeckoResult<AllowOrDeny> onSubframeLoadRequest(GeckoSession s,GeckoSession.NavigationDelegate.LoadRequest r){
           if(BrowserRules.externalLink(r.uri)){
             // Some payment/login buttons navigate a child frame. Require a
             // recent real gesture; never launch an unsolicited app.
-            requestAppLink(t,s,r.uri,r.hasUserGesture);
+            requestAppLink(t,s,r.uri,r.hasUserGesture,r.triggerUri);
             return GeckoResult.fromValue(AllowOrDeny.DENY);
           }
           return null; // Preserve normal Gecko subframe/web behavior.
         }
         @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError error){
           if(BrowserRules.externalLink(uri)){
-            if(error!=null&&error.code==WebRequestError.ERROR_UNKNOWN_PROTOCOL)requestAppLink(t,s,uri,false);
+            if(error!=null&&error.code==WebRequestError.ERROR_UNKNOWN_PROTOCOL)requestAppLink(t,s,uri,false,null);
             return GeckoResult.fromValue(null); // Do not replace the existing document with an app-link error page.
           }
           if(liveTab(t)&&!t.recovery.lost()&&BrowserRules.webUrl(uri))finishRecoveryNavigation(t);
@@ -626,9 +636,11 @@ public class MainActivity extends Activity {
           return null; // Keep Gecko's normal failure/security policy; never add certificate exceptions.
         }
         @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){
-          if(BrowserRules.externalLink(url)){requestAppLink(t,s,url,false);return null;}
+          if(BrowserRules.externalLink(url)){requestAppLink(t,s,url,false,null);return null;}
           if(!liveTab(t)||tabs.size()>=12||!BrowserRules.webUrl(url))return null;
-          Tab child=createTab(false,false);child.home=false;child.url=url;handler.post(()->select(child));return GeckoResult.fromValue(child.session);
+          Tab child=createTab(false,false);child.home=false;child.url=url;
+          if(appLinkForeground(t,s))t.appLinkGesture.transferTo(child.appLinkGesture,url,SystemClock.uptimeMillis());
+          handler.post(()->{if(liveTab(child))select(child);});return GeckoResult.fromValue(child.session);
         }
       });
       t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
@@ -689,9 +701,36 @@ public class MainActivity extends Activity {
     }
     // Android app links are not browser documents. Keep the current Gecko tab,
     // and rebuild a minimal BROWSABLE intent rather than trusting URI extras.
-    private void requestAppLink(Tab t,GeckoSession session,String url,boolean userGesture){
-      if(!foregroundReady()||!liveTab(t)||active!=t||t.session!=session||!session.isOpen()
-        ||gecko.getSession()!=session||!t.appLinkGesture.claim(url,userGesture,SystemClock.uptimeMillis()))return;
+    private boolean appLinkForeground(Tab t,GeckoSession session){
+      return foregroundReady()&&liveTab(t)&&active==t&&t.session==session&&session.isOpen()&&gecko.getSession()==session;
+    }
+    private String appLinkOrigin(Tab t,String trigger){
+      // Trust the bridge only while its document remains the current top-level page.
+      // During initial navigation Gecko may report the bridge as the trigger first.
+      if(!BrowserRules.bridgeHost(t.url).isEmpty())return t.url;
+      return trigger!=null?trigger:t.url;
+    }
+    private boolean tryOpenVerifiedAppLink(Tab t,String url,long now){
+      if(Build.VERSION.SDK_INT<30)return false;
+      Intent target=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER|Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT);
+      try{
+        startActivity(target);t.appLinkGesture.launched(now);restoreBridgeSource(t);return true;
+      }catch(ActivityNotFoundException|SecurityException e){return false;}
+    }
+    private void restoreBridgeSource(Tab t){
+      String source=t.bridgeReturnUrl;t.bridgeReturnUrl="";
+      GeckoSession.SessionState state=t.lastSessionState;
+      // Only step back over an actual bridge entry with the exact recorded source.
+      if(source.isEmpty()||BrowserRules.bridgeHost(t.url).isEmpty()||!t.back||!stateMatchesUrl(state,t.url))return;
+      try{
+        int current=state.getCurrentIndex();
+        if(current>0&&source.equals(state.get(current-1).getUri()))t.session.goBack();
+      }catch(RuntimeException ignored){}
+    }
+    private void requestAppLink(Tab t,GeckoSession session,String url,boolean userGesture,String trigger){
+      if(!appLinkForeground(t,session)
+        ||!t.appLinkGesture.claim(url,appLinkOrigin(t,trigger),userGesture,SystemClock.uptimeMillis()))return;
       final String origin=t.url;
       handler.post(()->{
         if(!foregroundReady()||!liveTab(t)||active!=t||t.session!=session||!session.isOpen()
@@ -713,7 +752,7 @@ public class MainActivity extends Activity {
         }catch(RuntimeException|java.net.URISyntaxException e){toast("연결할 앱 주소가 올바르지 않습니다.");return;}
         // The user's tap is the authorization; do not show a browser confirmation.
         // No fallback navigation: even if the app is absent, retain this page.
-        try{startActivity(target);}
+        try{startActivity(target);restoreBridgeSource(t);}
         catch(ActivityNotFoundException e){toast("연결할 앱이 설치되어 있지 않습니다.");}
         catch(SecurityException e){toast("안전하게 연결할 수 없는 앱 주소입니다.");}
       });
