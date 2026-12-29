@@ -331,7 +331,9 @@ public class MainActivity extends Activity {
           case "back":path.moveTo(16,3);path.lineTo(8,12);path.lineTo(16,21);c.drawPath(path,p);break;
           case "forward":path.moveTo(8,3);path.lineTo(16,12);path.lineTo(8,21);c.drawPath(path,p);break;
           case "home":
-            path.moveTo(3,10);path.lineTo(12,3);path.lineTo(21,10);path.lineTo(21,19);
+            // Round the roof ridge and both roof-to-wall transitions without changing the shared stroke.
+            path.moveTo(3,11.4f);path.quadTo(3,10,4.2f,9.07f);path.lineTo(10.2f,4.4f);
+            path.quadTo(12,3,13.8f,4.4f);path.lineTo(19.8f,9.07f);path.quadTo(21,10,21,11.4f);path.lineTo(21,19);
             path.quadTo(21,21,19,21);path.lineTo(5,21);path.quadTo(3,21,3,19);path.close();
             path.moveTo(10,14);path.lineTo(14,14);c.drawPath(path,p);break;
           case "tabs":c.drawRoundRect(3,3,21,21,4,4,p);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(11);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));c.drawText(getText().toString(),12,16,p);break;
