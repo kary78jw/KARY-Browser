@@ -23,7 +23,7 @@ jobs:
       - name: Verify latest develop source and version
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor 8ea6c89745f2011187617b647a4473feec3a9e1c HEAD
+          git merge-base --is-ancestor c68516033670a76b8b0f10d5bdce37f3d9663e5c HEAD
           grep -F "versionName '2.0.25'" app/build.gradle
           grep -F 'versionCode 26' app/build.gradle
           grep -F "abiFilters 'arm64-v8a'" app/build.gradle
@@ -95,7 +95,7 @@ jobs:
           info.pop("apkUrl")
           info["signerSha256"]=SIGNER
           info["abi"]="arm64-v8a"
-          info["sourceCommit"]="8ea6c89745f2011187617b647a4473feec3a9e1c"
+          info["sourceCommit"]="c68516033670a76b8b0f10d5bdce37f3d9663e5c"
           pathlib.Path("build-delivery/build-info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2)+"\n")
           print(json.dumps(info, ensure_ascii=False))
           PY
