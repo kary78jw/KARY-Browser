@@ -300,7 +300,7 @@ public class MainActivity extends Activity {
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
       content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
       gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
-      pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+      pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
       homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
@@ -602,48 +602,38 @@ public class MainActivity extends Activity {
         &&t.scrollY<=0&&!fullscreen&&foreground&&hasWindowFocus()&&!prefs.getBoolean(RESET_PENDING,false)
         &&BrowserRules.webUrl(t.url)&&t.session.isOpen()&&gecko.getSession()==t.session;
     }
-    // A transient, non-interactive badge above the page: progress follows the
-    // pull distance, then the mint arrow rotates while Gecko is reloading.
+    // One small rotating arrow, shown only for the approved pull/reload.
     private final class PullRefreshIndicator extends View {
       private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-      private final RectF ring=new RectF(11,11,33,33);
+      private final RectF ring=new RectF(9,9,27,27);
       private final Path arrow=new Path();
-      private float fraction;
-      private boolean spinning;
       private long spinStart;
       PullRefreshIndicator(){
         super(MainActivity.this);
-        setBackground(rounded(BG,22));setClipToOutline(true);setElevation(dp(4));
-        setClickable(false);setFocusable(false);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        setVisibility(View.GONE);
+        setBackground(rounded(BG,18));setClipToOutline(true);setElevation(dp(2));
+        setTranslationY(dp(10));setClickable(false);setFocusable(false);
+        setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);setVisibility(View.GONE);
       }
-      void showPull(float value){
-        if(value<=0){hide();return;}
-        spinning=false;fraction=Math.min(1f,value);
-        setTranslationY(dp(4)+dp(16)*fraction);setAlpha(.5f+.5f*fraction);
-        float scale=.78f+.22f*fraction;setScaleX(scale);setScaleY(scale);
+      private void showRotating(){
+        if(getVisibility()==View.VISIBLE)return;
+        spinStart=SystemClock.uptimeMillis();
         setVisibility(View.VISIBLE);invalidate();
       }
-      void showLoading(){
-        fraction=1;spinning=true;spinStart=SystemClock.uptimeMillis();
-        setTranslationY(dp(12));setScaleX(1);setScaleY(1);setAlpha(1);setVisibility(View.VISIBLE);invalidate();
-      }
-      void hide(){spinning=false;fraction=0;setVisibility(View.GONE);}
+      void showPull(float value){if(value>0)showRotating();else hide();}
+      void showLoading(){showRotating();}
+      void hide(){setVisibility(View.GONE);}
       @Override protected void onDraw(Canvas canvas){
-        super.onDraw(canvas);if(fraction<=0)return;
+        super.onDraw(canvas);if(getVisibility()!=View.VISIBLE)return;
         canvas.save();float size=Math.min(getWidth(),getHeight());
-        canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);canvas.scale(size/44f,size/44f);
-        paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(2.4f);
-        paint.setColor(0xffd7f6ed);canvas.drawCircle(22,22,11,paint);
-        float start=spinning?-90+(SystemClock.uptimeMillis()-spinStart)%800*360f/800f:-90+fraction*180f;
-        float sweep=spinning?250:65+215*fraction;
-        paint.setColor(fraction>=1?MINT_INK:0xff249f89);canvas.drawArc(ring,start,sweep,false,paint);
-        // Arrowhead follows the end of the rotating arc.
-        float rad=(float)Math.toRadians(start+sweep),nx=(float)Math.cos(rad),ny=(float)Math.sin(rad);
-        float tx=-ny,ty=nx,x=22+11*nx,y=22+11*ny;
-        arrow.reset();arrow.moveTo(x-4*tx+3.3f*nx,y-4*ty+3.3f*ny);arrow.lineTo(x,y);arrow.lineTo(x-4*tx-3.3f*nx,y-4*ty-3.3f*ny);
+        canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);canvas.scale(size/36f,size/36f);
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(2.2f);paint.setColor(0xff249f89);
+        canvas.rotate((SystemClock.uptimeMillis()-spinStart)%800*360f/800f,18,18);
+        canvas.drawArc(ring,-90,270,false,paint);
+        // End of a clockwise 270-degree arc lies at the left; point upward.
+        arrow.reset();arrow.moveTo(5,22);arrow.lineTo(9,18);arrow.lineTo(13,22);
         canvas.drawPath(arrow,paint);canvas.restore();
-        if(spinning&&isShown())postInvalidateOnAnimation();
+        if(isShown())postInvalidateOnAnimation();
       }
     }
     // Gecko's real touch hit-test identifies scrollable nested content and CSS overscroll rules.
@@ -661,7 +651,7 @@ public class MainActivity extends Activity {
         pullIndicator.showPull(g.visualFraction());
       }
       private void startPullLoading(Tab t){
-        if(pullIndicator==null||!liveTab(t)||t!=active||t.progress>=100)return;
+        if(pullIndicator==null||!liveTab(t)||t!=active)return;
         loadingTab=t;pullIndicator.showLoading();
         handler.removeCallbacks(loadingTimeout);handler.postDelayed(loadingTimeout,20000);
       }
@@ -678,8 +668,10 @@ public class MainActivity extends Activity {
         if(!g.released)return;
         if(!g.decided)return; // The engine can finish its hit-test shortly after ACTION_UP.
         Tab t=target;boolean refresh=g.ready()&&generation==displayGeneration&&canPullRefresh(t);
-        cancelPull();
-        if(refresh){performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);if(reloadTab(t,true))startPullLoading(t);}
+        if(!refresh){cancelPull();return;}
+        pull=null;target=null;
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);startPullLoading(t);
+        if(!reloadTab(t,true))stopPullLoading(t);
       }
       @Override public boolean onTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
