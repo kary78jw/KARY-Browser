@@ -6,6 +6,7 @@ final class ResponsiveLayoutTest {
         ResponsiveLayout phone=new ResponsiveLayout(393,780);
         check(!phone.expanded&&phone.tabColumns==2&&phone.tabCardHeight==225);
         check(phone.topBarHeight==58&&phone.bottomBarHeight==60&&phone.addressWidth==-1&&phone.navWidth==-1);
+        check(phone.addressControlWidth==42);
         check(phone.homeColumns==4&&phone.dialogWidth==-1&&phone.menuWidth==236);
         ResponsiveLayout landscape=new ResponsiveLayout(780,360);
         check(!landscape.expanded&&landscape.tabColumns==3);
@@ -68,6 +69,7 @@ final class ResponsiveLayoutTest {
             ResponsiveLayout l=new ResponsiveLayout(w,720);
             check(l.addressWidth+5*l.toolbarControlWidth+2*l.toolbarPadding==w);
             check(l.addressWidth>=340&&l.bottomBarHeight==0);
+            check(l.addressControlWidth==48&&l.addressWidth-2*l.addressControlWidth>=244);
             check(l.tabStripHeight==40&&l.topBarHeight==48&&l.menuAnchorOffset==90);
             check(l.topBarHeight-2*l.toolbarVerticalPadding==48&&l.addressFieldInset==3);
         }

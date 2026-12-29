@@ -70,7 +70,6 @@ public class MainActivity extends Activity {
     private boolean tabletToolbar;
     private ScrollView homeScroll;
     private int homeColumnsRendered=-1;
-    private View refreshControl;
     private Dialog menuDialog;
     private LinearLayout menuPanel;
     private ResponsiveLayout responsive,tabLayout;
@@ -170,7 +169,7 @@ public class MainActivity extends Activity {
         // Draw the pill slightly inset, but leave the controls at the full toolbar touch height.
         addressField.setPadding(0,0,0,0);
         address.setTextSize(next.expanded?16:14);
-        widthControl(shield,next.expanded?48:42);widthControl(refreshControl,next.expanded?48:42);
+        widthControl(shield,next.addressControlWidth);widthControl(securityIndicator,next.addressControlWidth);
         placeNavigation(next);
         if(homePage!=null)applyHomeLayout(next);
         if(menuDialog!=null&&menuDialog.isShowing())applyMenuLayout(menuDialog,next);
@@ -382,22 +381,8 @@ public class MainActivity extends Activity {
     }
     private static final int ADDRESS_ICON_COLOR=0xff65777b;
     private static final int ADDRESS_ICON_SIZE=24;
-    private static final float ADDRESS_ICON_STROKE=2.5f;
-    private class RefreshControl extends TextView {
-      private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-      private final Path arrow=new Path();
-      RefreshControl(){super(MainActivity.this);setGravity(Gravity.CENTER);setTextColor(ADDRESS_ICON_COLOR);setFocusable(true);
-        setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,14)));
-        arrow.moveTo(19.5f,3.5f);arrow.lineTo(19.5f,8f);arrow.lineTo(15f,8f);
-      }
-      @Override protected void onDraw(Canvas canvas){
-        canvas.save();canvas.translate(getWidth()/2f-dp(ADDRESS_ICON_SIZE)/2f,getHeight()/2f-dp(ADDRESS_ICON_SIZE)/2f);canvas.scale(dp(ADDRESS_ICON_SIZE)/24f,dp(ADDRESS_ICON_SIZE)/24f);
-        paint.setColor(getCurrentTextColor());paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(ADDRESS_ICON_STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
-        canvas.drawArc(3.5f,3.5f,20.5f,20.5f,40f,285f,false,paint);canvas.drawPath(arrow,paint);canvas.restore();
-      }
-    }
     // Rounded native connection-status artwork; the K shield remains the bookmark button.
-    // Draw in the same 24dp coordinate system as the refresh and navigation icons.
+    // Draw in the same 24dp coordinate system as the navigation icons.
     private final class ConnectionControl extends View {
       private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
       private final Path shackle=new Path(),warning=new Path();
@@ -412,11 +397,15 @@ public class MainActivity extends Activity {
         warning.lineTo(4.5f,20.5f);warning.quadTo(1.5f,20.5f,3,17.7f);warning.close();
       }
       void showState(PrivacyRules.ConnectionIcon next){
+        // Keep the old right-hand control's width while entering a URL or on
+        // the home screen, without displaying a lock for unverified input.
+        int visibility=next==PrivacyRules.ConnectionIcon.HIDDEN?View.INVISIBLE:View.VISIBLE;
+        if(state==next&&getVisibility()==visibility)return;
         if(state!=next){state=next;invalidate();}
-        int visibility=next==PrivacyRules.ConnectionIcon.HIDDEN?View.GONE:View.VISIBLE;
         if(getVisibility()!=visibility)setVisibility(visibility);
         boolean priv=next.privateMode(),secure=next.secure();
-        setContentDescription((priv?"시크릿 탭 · ":"")+(secure?"HTTPS 보안 연결":next==PrivacyRules.ConnectionIcon.PRIVATE_ONLY?"연결 정보":"보안 연결 미확인 · 연결 정보"));
+        setContentDescription(next==PrivacyRules.ConnectionIcon.HIDDEN?null:
+          (priv?"시크릿 탭 · ":"")+(secure?"HTTPS 보안 연결":next==PrivacyRules.ConnectionIcon.PRIVATE_ONLY?"연결 정보":"보안 연결 미확인 · 연결 정보"));
       }
       @Override protected void onDraw(Canvas c){
         super.onDraw(c);if(state==PrivacyRules.ConnectionIcon.HIDDEN)return;
@@ -503,7 +492,7 @@ public class MainActivity extends Activity {
       topChrome=column();topChromeSlot.addView(topChrome,new FrameLayout.LayoutParams(-1,dp(60),Gravity.BOTTOM));
       top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));topChrome.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
       tabletNavLeft=row();tabletNavLeft.setVisibility(View.GONE);top.addView(tabletNavLeft,new LinearLayout.LayoutParams(-2,-1));
-      LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
+      LinearLayout field=row();addressField=field;field.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
       address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
       address.setFocusable(true);address.setFocusableInTouchMode(true);address.setShowSoftInputOnFocus(true);
@@ -514,12 +503,11 @@ public class MainActivity extends Activity {
       // A tap also covers an already-focused editor after the user dismisses the IME.
       // Leave native EditText touch/selection, long press and accessibility behavior intact.
       address.setOnClickListener(v->openAddressKeyboard());presentAddress(false);
-      securityIndicator=new ConnectionControl();securityIndicator.showState(PrivacyRules.ConnectionIcon.HIDDEN);securityIndicator.setOnClickListener(v->showConnectionInfo());
-      field.addView(securityIndicator,new LinearLayout.LayoutParams(dp(35),-1));
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
-      TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
-      field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
-      refresh.setOnClickListener(v->reloadTab(active,false));
+      // The connection-status button replaces refresh at the trailing edge;
+      // the address text gains the former separate leading indicator's space.
+      securityIndicator=new ConnectionControl();securityIndicator.showState(PrivacyRules.ConnectionIcon.HIDDEN);securityIndicator.setOnClickListener(v->showConnectionInfo());
+      field.addView(securityIndicator,new LinearLayout.LayoutParams(dp(42),-1));
       shield=new ShieldControl();shield.setContentDescription("북마크");
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
@@ -1128,7 +1116,7 @@ public class MainActivity extends Activity {
       homePanel=homeView();content.addView(homePanel,new FrameLayout.LayoutParams(-1,-1));
     }
     private void removeHomePanel(){if(homePanel!=null){content.removeView(homePanel);homePanel=null;}homeSearch=null;homeScroll=null;homePage=null;homeQuick=null;homeShortcutsGrid=null;homeColumnsRendered=-1;}
-    // Switching tabs preserves the loaded session. Only refresh gestures or the toolbar reload.
+    // Switching tabs preserves the loaded session. Explicit refresh gestures reload.
     private void selectUserTab(Tab t){
       if(!liveTab(t))return;
       // A user can also select the current tab again to reconnect its display.

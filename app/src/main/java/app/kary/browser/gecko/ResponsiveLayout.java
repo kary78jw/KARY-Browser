@@ -5,7 +5,7 @@ final class ResponsiveLayout {
     final int width,height;
     final boolean expanded;
     final int topBarHeight,bottomBarHeight,addressWidth,navWidth;
-    final int tabStripHeight,toolbarPadding,toolbarVerticalPadding,addressFieldInset,toolbarControlWidth,menuAnchorOffset;
+    final int tabStripHeight,toolbarPadding,toolbarVerticalPadding,addressFieldInset,toolbarControlWidth,addressControlWidth,menuAnchorOffset;
     final int tabColumns,tabGridWidth,tabGridPadding,tabMargin,tabCardHeight;
     final int homeWidth,homeColumns,homeTopPadding;
     final int dialogWidth,dialogBodyHeight,menuWidth,menuRowHeight;
@@ -23,6 +23,8 @@ final class ResponsiveLayout {
         toolbarVerticalPadding=expanded?0:7;
         addressFieldInset=expanded?3:0;
         toolbarControlWidth=expanded?48:0;
+        // Bookmark and connection status are the only two fixed-width address actions.
+        addressControlWidth=expanded?48:42;
         navWidth=expanded?5*toolbarControlWidth:-1;
         addressWidth=expanded?width-2*toolbarPadding-navWidth:-1;
         menuAnchorOffset=expanded?tabStripHeight+topBarHeight+2:bottomBarHeight+2;
