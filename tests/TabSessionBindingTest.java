@@ -33,6 +33,14 @@ public class TabSessionBindingTest {
         check(!TabSessionBinding.moveTo(tabs,new Object(),a));
         check(!TabSessionBinding.moveTo(tabs,a,null));
         check(tabs.get(2)==c&&tabs.get(3)==a);
+        // Bookmarks are kept in reverse display order. Reorder whole existing
+        // objects, retaining each object's metadata and icon identity.
+        List<Object> storedBookmarks=new ArrayList<>(Arrays.asList(c,b,a));
+        check(TabSessionBinding.moveTo(storedBookmarks,a,c));
+        List<Object> visibleBookmarks=new ArrayList<>(storedBookmarks);Collections.reverse(visibleBookmarks);
+        check(visibleBookmarks.equals(Arrays.asList(b,c,a))&&visibleBookmarks.get(2)==a);
+        check(TabSessionBinding.moveTo(storedBookmarks,a,b));Collections.reverse(storedBookmarks);
+        check(storedBookmarks.equals(Arrays.asList(a,b,c)));
         int[] frame=new int[64];Arrays.fill(frame,0xff000000);
         check(TabSessionBinding.nearlyBlack(frame));
         frame[0]=0xffeeeeee;check(TabSessionBinding.nearlyBlack(frame));

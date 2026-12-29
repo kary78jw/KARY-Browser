@@ -1700,16 +1700,86 @@ public class MainActivity extends Activity {
       }
       hit.setContentDescription(safeTitle+(host==null?"":", "+host));return hit;
     }
-    private void renderBookmarks(LinearLayout list,Dialog dialog){
-      bookmarkIconViews.clear();list.removeAllViews();
+    private boolean moveBookmark(String source,String target){
+      JSONObject from=findBookmark(source),to=findBookmark(target);if(from==null||to==null||from==to)return false;
+      ArrayList<Object> ordered=new ArrayList<>();for(int i=0;i<bookmarks.length();i++)ordered.add(bookmarks.opt(i));
+      // Bookmarks are rendered newest-first (reverse storage order). Moving the
+      // original object to the target index preserves every icon/name field.
+      if(!TabSessionBinding.moveTo(ordered,from,to))return false;
+      JSONArray updated=new JSONArray();for(Object item:ordered)updated.put(item);bookmarks=updated;saveBookmarkChanges();return true;
+    }
+    private final class BookmarkDragToken{
+      final BookmarkDrag owner;final String url;
+      BookmarkDragToken(BookmarkDrag owner,String url){this.owner=owner;this.url=url;}
+    }
+    private final class BookmarkDrag{
+      final Dialog dialog;final LinearLayout list;final ScrollView scroll;
+      final LinkedHashMap<String,LinearLayout> cards=new LinkedHashMap<>();
+      String source,target;float pointY;
+      final Runnable tick=this::autoScroll;
+      BookmarkDrag(Dialog dialog,LinearLayout list){this.dialog=dialog;this.list=list;scroll=(ScrollView)list.getParent();scroll.setOnDragListener(this::onDrag);}
+      void clearRows(){finish();cards.clear();}
+      void add(String url,LinearLayout card,View label){
+        cards.put(url,card);View.OnLongClickListener drag=v->start(url,card);card.setOnLongClickListener(drag);label.setOnLongClickListener(drag);
+      }
+      boolean start(String url,View card){
+        if(cards.size()<2||!dialog.isShowing()||!card.isAttachedToWindow())return true;
+        if(card.startDragAndDrop(ClipData.newPlainText("KARY bookmark",""),new View.DragShadowBuilder(card),new BookmarkDragToken(this,url),0))
+          card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        return true;
+      }
+      void style(String url){
+        LinearLayout card=cards.get(url);if(card==null)return;
+        GradientDrawable bg=PopupStyle.card(MainActivity.this);
+        if(Objects.equals(url,target)&&!Objects.equals(url,source))bg.setStroke(dp(2),0xff279e87);
+        card.setBackground(bg);card.setAlpha(Objects.equals(url,source)?.45f:1f);
+      }
+      void setTarget(String next){if(Objects.equals(next,target))return;String old=target;target=next;style(old);style(next);}
+      String nearest(){
+        int[] pos=new int[2];scroll.getLocationOnScreen(pos);float y=pos[1]+pointY,top=pos[1],bottom=top+scroll.getHeight();
+        String nearest=null;float best=Float.MAX_VALUE;
+        for(Map.Entry<String,LinearLayout> entry:cards.entrySet()){
+          View card=entry.getValue();if(!card.isShown())continue;int[] p=new int[2];card.getLocationOnScreen(p);
+          if(p[1]+card.getHeight()<=top||p[1]>=bottom)continue;
+          float distance=Math.abs(y-(p[1]+card.getHeight()/2f));if(distance<best){best=distance;nearest=entry.getKey();}
+        }
+        return nearest;
+      }
+      int direction(){
+        if(source==null)return 0;int edge=Math.min(dp(54),scroll.getHeight()/4);
+        if(pointY<edge&&scroll.canScrollVertically(-1))return -1;
+        if(pointY>scroll.getHeight()-edge&&scroll.canScrollVertically(1))return 1;
+        return 0;
+      }
+      void autoScroll(){int dir=direction();if(dir==0||!dialog.isShowing())return;scroll.scrollBy(0,dir*dp(12));setTarget(nearest());handler.postDelayed(tick,32);}
+      void finish(){handler.removeCallbacks(tick);String a=source,b=target;source=null;target=null;style(a);style(b);}
+      boolean onDrag(View view,DragEvent e){
+        switch(e.getAction()){
+          case DragEvent.ACTION_DRAG_STARTED:
+            if(!(e.getLocalState() instanceof BookmarkDragToken))return false;BookmarkDragToken token=(BookmarkDragToken)e.getLocalState();
+            if(token.owner!=this||!cards.containsKey(token.url))return false;source=token.url;target=source;style(source);return true;
+          case DragEvent.ACTION_DRAG_ENTERED:return source!=null;
+          case DragEvent.ACTION_DRAG_LOCATION:
+            if(source==null)return false;pointY=e.getY();setTarget(nearest());handler.removeCallbacks(tick);if(direction()!=0)handler.postDelayed(tick,32);return true;
+          case DragEvent.ACTION_DRAG_EXITED:handler.removeCallbacks(tick);setTarget(null);return true;
+          case DragEvent.ACTION_DROP:
+            if(source==null)return false;pointY=e.getY();String from=source,to=nearest();finish();
+            if(to!=null&&moveBookmark(from,to))renderBookmarks(list,dialog,this);return true;
+          case DragEvent.ACTION_DRAG_ENDED:finish();return true;
+          default:return false;
+        }
+      }
+    }
+    private void renderBookmarks(LinearLayout list,Dialog dialog,BookmarkDrag drag){
+      drag.clearRows();bookmarkIconViews.clear();list.removeAllViews();
       if(bookmarks.length()==0){list.addView(sheetText("저장된 북마크가 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));return;}
-      Runnable refresh=()->{if(dialog.isShowing())renderBookmarks(list,dialog);};
+      Runnable refresh=()->{if(dialog.isShowing())renderBookmarks(list,dialog,drag);};
       for(int i=bookmarks.length()-1;i>=0;i--){
         JSONObject item=bookmarks.optJSONObject(i);if(item==null)continue;
         String url=item.optString("url"),name=bookmarkLabel(item);if(!BrowserRules.webUrl(url))continue;
         LinearLayout line=popupSiteRow(list),label=popupSiteLabel(name,url,item);
         line.addView(label,new LinearLayout.LayoutParams(0,-2,1));label.setOnClickListener(v->{dialog.dismiss();go(url);});
-        label.setOnLongClickListener(v->{bookmarkActions(url,refresh);return true;});
+        drag.add(url,line,label);
         TextView more=text("⋮",24,MUTED);more.setContentDescription(name+" 북마크 관리");more.setFocusable(true);more.setBackground(PopupStyle.pressable(this,Color.TRANSPARENT,12));
         line.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));more.setOnClickListener(v->bookmarkActions(url,refresh));
       }
@@ -1717,7 +1787,7 @@ public class MainActivity extends Activity {
     }
     private void items(boolean fav){
       LinearLayout list=column();
-      if(fav){Dialog d=sheet("북마크",list);bookmarkDialog=d;d.setOnDismissListener(v->{if(bookmarkDialog==d){bookmarkDialog=null;bookmarkIconViews.clear();}});renderBookmarks(list,d);showSheet(d);return;}
+      if(fav){Dialog d=sheet("북마크",list);BookmarkDrag drag=new BookmarkDrag(d,list);bookmarkDialog=d;d.setOnDismissListener(v->{drag.clearRows();if(bookmarkDialog==d){bookmarkDialog=null;bookmarkIconViews.clear();}});renderBookmarks(list,d,drag);showSheet(d);return;}
       TextView clear=action("기록 삭제",false,()->{});
       Dialog d=sheet("방문 기록",list,clear);
       clear.setContentDescription("방문 기록 및 캐시 삭제 · 로그인 정보 유지");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
