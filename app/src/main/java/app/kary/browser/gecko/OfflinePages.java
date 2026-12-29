@@ -33,6 +33,7 @@ final class OfflinePages {
     private boolean closed,busy,suppressReturn;
     private int generation;
     private Dialog listing,reading;
+    private PopupWindow actionsPopup;
     private SavedAdapter savedAdapter;
     private TextView empty;
     private ReaderSession reader;
@@ -175,7 +176,7 @@ final class OfflinePages {
         body.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         savedAdapter=new SavedAdapter();list.setAdapter(savedAdapter);list.setEmptyView(empty);
         d.setOnDismissListener(v->{
-            if(listing==d){listing=null;savedAdapter=null;empty=null;}
+            if(listing==d){dismissActions();listing=null;savedAdapter=null;empty=null;}
             if(!closed&&!suppressReturn&&returnToTabs!=null)handler.post(returnToTabs);
         });
         showRoundedListing(d);refreshList();
@@ -197,10 +198,28 @@ final class OfflinePages {
                 io.execute(()->{boolean ok=archive.delete(e);ui(()->{toast(ok?"저장본을 삭제했습니다.":"삭제에 실패했습니다.");refreshList();});});
             }).show();
     }
-    private void actions(OfflineArchive.Entry e){
-        PopupStyle.alert(host).setTitle(e.title).setItems(new String[]{"온라인으로 보기","삭제"},(d,n)->{
-            if(n==0)original(e);else if(n==1)delete(e);
-        }).show();
+    private void dismissActions(){if(actionsPopup!=null){PopupWindow p=actionsPopup;actionsPopup=null;p.dismiss();}}
+    private void actions(OfflineArchive.Entry e,View anchor){
+        if(closed||listing==null||!listing.isShowing()||!anchor.isAttachedToWindow())return;
+        dismissActions();
+        LinearLayout menu=column();menu.setPadding(dp(6),dp(6),dp(6),dp(6));
+        menu.setBackground(PopupStyle.background(host));menu.setClipToOutline(true);
+        int width=Math.min(dp(180),Math.max(dp(120),listing.getWindow().getDecorView().getWidth()-dp(24)));
+        PopupWindow popup=new PopupWindow(menu,width,ViewGroup.LayoutParams.WRAP_CONTENT,true);
+        popup.setBackgroundDrawable(PopupStyle.background(host));popup.setElevation(dp(8));
+        popup.setOutsideTouchable(true);popup.setClippingEnabled(true);
+        popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        String[] labels={"온라인으로 보기","삭제"};
+        for(int i=0;i<labels.length;i++){
+            final int action=i;TextView row=text(labels[i],15,INK);row.setPadding(dp(14),0,dp(14),0);
+            row.setBackground(PopupStyle.pressable(host,Color.TRANSPARENT,12));row.setFocusable(true);
+            menu.addView(row,new LinearLayout.LayoutParams(-1,dp(48)));
+            row.setOnClickListener(v->{popup.dismiss();if(action==0)original(e);else delete(e);});
+        }
+        actionsPopup=popup;popup.setOnDismissListener(()->{if(actionsPopup==popup)actionsPopup=null;});
+        // Use the row's overflow button as the anchor, aligning the right edge;
+        // Android automatically places the menu above if there is no room below.
+        popup.showAsDropDown(anchor,0,dp(4),Gravity.RIGHT);
     }
     private void original(OfflineArchive.Entry e){
         if(closed||!BrowserRules.webUrl(e.url)||!openOriginal.test(e.url))return;
@@ -223,9 +242,9 @@ final class OfflinePages {
             String domain=Uri.parse(e.url).getHost();TextView from=text(domain==null?e.url:domain,large?13:12,MUTED);from.setSingleLine(true);from.setEllipsize(TextUtils.TruncateAt.END);labels.addView(from);
             String date=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(e.created));
             TextView detail=text(date+" · "+android.text.format.Formatter.formatFileSize(host,e.size)+" · "+(e.html?"HTML":e.pages+"쪽 PDF"),11,MUTED);detail.setMaxLines(2);labels.addView(detail);
-            TextView more=text("⋮",24,INK);more.setGravity(Gravity.CENTER);more.setContentDescription("저장한 페이지 메뉴");more.setBackground(PopupStyle.pressable(host,Color.TRANSPARENT,12));more.setFocusable(true);more.setOnClickListener(v->actions(e));
+            TextView more=text("⋮",24,INK);more.setGravity(Gravity.CENTER);more.setContentDescription("저장한 페이지 메뉴");more.setBackground(PopupStyle.pressable(host,Color.TRANSPARENT,12));more.setFocusable(true);more.setOnClickListener(v->actions(e,more));
             r.addView(more,new LinearLayout.LayoutParams(dp(42),dp(50)));
-            r.setOnClickListener(v->showReader(e));r.setOnLongClickListener(v->{actions(e);return true;});
+            r.setOnClickListener(v->showReader(e));r.setOnLongClickListener(v->{actions(e,more);return true;});
             r.setFocusable(true);r.setContentDescription(e.title+" 저장본");return r;
         }
     }
@@ -380,7 +399,7 @@ final class OfflinePages {
         }catch(RuntimeException e){failure.run();}
     }
     void close(){
-        closed=true;generation++;handler.removeCallbacksAndMessages(null);
+        closed=true;generation++;dismissActions();handler.removeCallbacksAndMessages(null);
         if(reading!=null)reading.dismiss();else if(reader!=null)reader.close();
         if(listing!=null)listing.dismiss();io.shutdownNow();
     }
