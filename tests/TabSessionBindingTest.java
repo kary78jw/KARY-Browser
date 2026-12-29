@@ -146,8 +146,10 @@ public class TabSessionBindingTest {
         for(int i=0;i<=100;i++){
             float f=i/100f;
             TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(60,56,f,true);
-            check(g.topMargin==0&&g.bottomMargin==0&&g.pageTranslation==g.topVisible);
+            check(g.topMargin==0&&g.bottomMargin==0&&Math.abs(g.pageTranslation-60*f)<.001f);
             check(g.topVisible==Math.round(60*f)&&g.bottomVisible==Math.round(56*f));
+            check(Math.abs(g.topTranslation+60*(1-f))<.001f);
+            check(Math.abs(g.bottomTranslation-56*(1-f))<.001f);
         }
         TabSessionBinding.ChromeMotion.Geometry shown=TabSessionBinding.ChromeMotion.geometry(60,56,1f,false);
         check(shown.topMargin==60&&shown.bottomMargin==56&&shown.pageTranslation==0);
@@ -155,6 +157,15 @@ public class TabSessionBindingTest {
         check(hidden.topMargin==0&&hidden.bottomMargin==0&&hidden.pageTranslation==0);
         TabSessionBinding.ChromeMotion.Geometry tablet=TabSessionBinding.ChromeMotion.geometry(72,0,.5f,true);
         check(tablet.topVisible==36&&tablet.bottomVisible==0&&tablet.pageTranslation==36);
+        check(shown.topTranslation==0&&shown.bottomTranslation==0);
+        check(hidden.topTranslation==-60&&hidden.bottomTranslation==56);
+        check(tablet.bottomTranslation==0);
+        // Subpixel motion must not stick at rounded-pixel boundaries.
+        TabSessionBinding.ChromeMotion.Geometry a=TabSessionBinding.ChromeMotion.geometry(60,60,.501f,true);
+        TabSessionBinding.ChromeMotion.Geometry b=TabSessionBinding.ChromeMotion.geometry(60,60,.502f,true);
+        check(a.topVisible==b.topVisible&&a.bottomVisible==b.bottomVisible);
+        check(a.topTranslation<b.topTranslation&&a.bottomTranslation>b.bottomTranslation);
+        check(a.pageTranslation<b.pageTranslation);
     }
     private static void testForegroundRecovery(){
         TabSessionBinding.ForegroundDisplay resume=new TabSessionBinding.ForegroundDisplay();

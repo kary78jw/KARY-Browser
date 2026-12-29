@@ -192,13 +192,22 @@ public class MainActivity extends Activity {
       ViewGroup.LayoutParams p=slot.getLayoutParams();
       if(p.height!=pixels){p.height=pixels;slot.setLayoutParams(p);}
     }
-    private void renderChromeSlot(FrameLayout slot,int pixels,int visible,boolean topEdge){
-      slot.setTranslationY((topEdge?-1f:1f)*(pixels-visible));
-      int visibility=visible==0?View.INVISIBLE:View.VISIBLE;
+    private void renderChromeSlot(FrameLayout slot,int pixels,float translation,float fraction){
+      // Keep movement continuous at high refresh rates, not rounded to whole pixels.
+      if(slot.getTranslationY()!=translation)slot.setTranslationY(translation);
+      boolean visible=pixels>0&&fraction>0f;
+      int visibility=visible?View.VISIBLE:View.INVISIBLE;
       if(slot.getVisibility()!=visibility){
         slot.setVisibility(visibility);
-        slot.setImportantForAccessibility(visible==0?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        slot.setImportantForAccessibility(visible?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
       }
+    }
+    private void setBottomChromeLayer(boolean moving){
+      if(bottomChromeSlot==null)return;
+      // Cache the short navigation bar as one composited layer while it slides.
+      // Leave normal rendering in place at rest and in expanded tablet mode.
+      int layer=moving&&!tabletToolbar&&bottomChromeSlot.isHardwareAccelerated()?View.LAYER_TYPE_HARDWARE:View.LAYER_TYPE_NONE;
+      if(bottomChromeSlot.getLayerType()!=layer)bottomChromeSlot.setLayerType(layer,null);
     }
     private void setChromeFraction(float fraction,boolean moving){
       if(topChromeSlot==null||bottomChromeSlot==null||topChrome==null||content==null)return;
@@ -217,9 +226,10 @@ public class MainActivity extends Activity {
       if(p.topMargin!=g.topMargin||p.bottomMargin!=g.bottomMargin){
         p.topMargin=g.topMargin;p.bottomMargin=g.bottomMargin;content.setLayoutParams(p);
       }
-      content.setTranslationY(g.pageTranslation);
-      renderChromeSlot(topChromeSlot,topPixels,g.topVisible,true);
-      renderChromeSlot(bottomChromeSlot,bottomPixels,g.bottomVisible,false);
+      if(content.getTranslationY()!=g.pageTranslation)content.setTranslationY(g.pageTranslation);
+      setBottomChromeLayer(moving);
+      renderChromeSlot(topChromeSlot,topPixels,g.topTranslation,chromeFraction);
+      renderChromeSlot(bottomChromeSlot,bottomPixels,g.bottomTranslation,chromeFraction);
     }
     private void applyChromeVisibility(){applyChromeVisibility(false);}
     private void applyChromeVisibility(boolean animate){
@@ -443,10 +453,15 @@ public class MainActivity extends Activity {
       gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
       bottomChromeSlot=new FrameLayout(this);bottomChromeSlot.setClipChildren(true);bottomChromeSlot.setClipToPadding(true);
-      bottomChromeSlot.setBackgroundColor(BG);bottomChromeSlot.setElevation(dp(3));
+      // Avoid a moving elevation shadow over the live Gecko surface. A static
+      // hairline keeps the boundary visible without an extra dynamic shadow.
+      bottomChromeSlot.setBackgroundColor(BG);
       chromeArea.addView(bottomChromeSlot,new FrameLayout.LayoutParams(-1,dp(60),Gravity.BOTTOM));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);
       bottomChromeSlot.addView(bottom,new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP));
+      View bottomRule=new View(this);bottomRule.setBackgroundColor(PopupStyle.LINE);
+      bottomRule.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+      bottomChromeSlot.addView(bottomRule,new FrameLayout.LayoutParams(-1,Math.max(1,dp(1)),Gravity.TOP));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goForward();}});
       homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
       root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)scheduleResizeUi();});

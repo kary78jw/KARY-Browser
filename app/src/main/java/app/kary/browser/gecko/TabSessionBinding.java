@@ -113,13 +113,20 @@ final class TabSessionBinding {
             return Math.round(Math.max(0,naturalPixels)*clamp(fraction));
         }
         static final class Geometry {
-            final int topVisible,bottomVisible,topMargin,bottomMargin,pageTranslation;
-            Geometry(int top,int bottom,boolean moving){
-                topVisible=top;bottomVisible=bottom;topMargin=moving?0:top;bottomMargin=moving?0:bottom;pageTranslation=moving?top:0;
+            final int topVisible,bottomVisible,topMargin,bottomMargin;
+            final float topTranslation,bottomTranslation,pageTranslation;
+            Geometry(int top,int bottom,float fraction,boolean moving){
+                float f=clamp(fraction);
+                top=Math.max(0,top);bottom=Math.max(0,bottom);
+                float topShown=top*f,bottomShown=bottom*f;
+                topVisible=Math.round(topShown);bottomVisible=Math.round(bottomShown);
+                topMargin=moving?0:topVisible;bottomMargin=moving?0:bottomVisible;
+                // Round only settled layout margins; GPU transforms keep subpixel precision.
+                topTranslation=topShown-top;bottomTranslation=bottom-bottomShown;pageTranslation=moving?topShown:0f;
             }
         }
         static Geometry geometry(int top,int bottom,float fraction,boolean moving){
-            return new Geometry(visiblePixels(top,fraction),visiblePixels(bottom,fraction),moving);
+            return new Geometry(top,bottom,fraction,moving);
         }
         static long durationMs(float from,float to){
             return Math.max(110L,Math.round((to<from?340f:300f)*Math.abs(clamp(to)-clamp(from))));
