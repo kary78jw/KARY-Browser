@@ -3,14 +3,16 @@ import java.util.*;
 public class TabSessionBindingTest {
     public static void main(String[] args){
         Object a=new Object(),b=new Object();List<String> calls=new ArrayList<>();
-        Runnable release=()->calls.add("release");
-        java.util.function.Consumer<Object> attach=x->calls.add(x==a?"A":"B");
-        check(!TabSessionBinding.switchTo(a,a,release,attach)&&calls.isEmpty());
-        check(TabSessionBinding.switchTo(a,b,release,attach)&&calls.equals(Arrays.asList("release","B")));
-        calls.clear();check(TabSessionBinding.switchTo(b,a,release,attach)&&calls.equals(Arrays.asList("release","A")));
-        calls.clear();check(TabSessionBinding.switchTo(a,null,release,attach)&&calls.equals(Arrays.asList("release")));
-        calls.clear();check(!TabSessionBinding.switchTo(null,null,release,attach)&&calls.isEmpty());
-        check(TabSessionBinding.switchTo(null,a,release,attach)&&calls.equals(Arrays.asList("A")));
+        Runnable discard=()->calls.add("discard old view");
+        java.util.function.Consumer<Object> install=x->calls.add(x==null?"blank new view":x==a?"new view A":"new view B");
+        check(!TabSessionBinding.switchDisplay(a,a,false,discard,install)&&calls.isEmpty());
+        check(TabSessionBinding.switchDisplay(a,b,false,discard,install)&&calls.equals(Arrays.asList("discard old view","new view B")));
+        calls.clear();check(TabSessionBinding.switchDisplay(b,a,false,discard,install)&&calls.equals(Arrays.asList("discard old view","new view A")));
+        calls.clear();check(TabSessionBinding.switchDisplay(a,null,false,discard,install)&&calls.equals(Arrays.asList("discard old view","blank new view")));
+        calls.clear();check(!TabSessionBinding.switchDisplay(null,null,false,discard,install)&&calls.isEmpty());
+        check(TabSessionBinding.switchDisplay(null,a,false,discard,install)&&calls.equals(Arrays.asList("discard old view","new view A")));
+        calls.clear();check(TabSessionBinding.switchDisplay(a,a,true,discard,install)&&calls.equals(Arrays.asList("discard old view","new view A")));
+        calls.clear();check(TabSessionBinding.switchDisplay(null,null,true,discard,install)&&calls.equals(Arrays.asList("discard old view","blank new view")));
         List<Object> tabs=new ArrayList<>();tabs.add(a);
         check(TabSessionBinding.isLive(false,false,tabs,a));
         check(!TabSessionBinding.isLive(false,true,tabs,a));

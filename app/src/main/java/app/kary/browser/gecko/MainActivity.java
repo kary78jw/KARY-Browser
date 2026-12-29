@@ -584,7 +584,8 @@ public class MainActivity extends Activity {
     // Switching tabs preserves the loaded session. Only refresh gestures or the toolbar reload.
     private void selectUserTab(Tab t){
       if(!liveTab(t))return;
-      if(t!=active)select(t);
+      // A user can also select the current tab again to reconnect its display.
+      select(t,true);
       if(t.deferred)openDeferred(t);
     }
     private boolean reloadTab(Tab t,boolean loadedWebOnly){
@@ -707,8 +708,60 @@ public class MainActivity extends Activity {
         return handled;
       }
     }
-    // The GeckoView stays attached. Only the display binding changes here.
-    private void select(Tab t){
+    // A tab owns a GeckoSession, not a SurfaceView. A fresh native view prevents
+    // a previous tab's compositor buffer from appearing under the selected URL.
+    // Attach the session before adding the view, so only the selected session can
+    // acquire the newly created surface. No page is navigated or reloaded.
+    private boolean bindTabDisplay(GeckoSession target,boolean force){
+      final PullRefreshView old=gecko;
+      try{
+        boolean changed=TabSessionBinding.switchDisplay(old.getSession(),target,force,
+          ()->{
+            old.resetPullVisual();old.setVisibility(View.INVISIBLE);
+            try{if(old.getSession()!=null)old.releaseSession();}
+            catch(RuntimeException e){android.util.Log.w("KaryBrowser","Unable to release old tab surface",e);}
+            // Remove the former SurfaceView before attaching the target session.
+            content.removeView(old);
+          },session->{
+            PullRefreshView fresh=new PullRefreshView();gecko=fresh;
+            fresh.setVisibility(View.INVISIBLE);
+            applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));
+            try{
+              if(session!=null){fresh.setSession(session);fresh.setVisibility(View.VISIBLE);}
+            }finally{
+              // Keep the pull indicator and any other content overlays on top.
+              content.addView(fresh,0,new FrameLayout.LayoutParams(-1,-1));
+            }
+          });
+        if(!changed)old.setVisibility(target==null?View.INVISIBLE:View.VISIBLE);
+        return gecko.getSession()==target&&(target==null||gecko.getVisibility()==View.VISIBLE);
+      }catch(RuntimeException e){
+        gecko.setVisibility(View.INVISIBLE);
+        android.util.Log.w("KaryBrowser","Unable to attach selected tab display",e);
+        return false;
+      }
+    }
+    private void activateBoundDisplay(Tab t){
+      if(t.session.isOpen()&&gecko.getSession()==t.session){
+        t.session.setActive(true);runtime.getWebExtensionController().setTabActive(t.session,true);
+        gecko.requestLayout();gecko.invalidate();
+      }
+    }
+    // A delayed retry is tied to the failed view and selected Tab identity.
+    // Fast subsequent tab selections cannot let an old callback change the view.
+    private void retryTabDisplay(Tab t,boolean verifyAfter){
+      final PullRefreshView failed=gecko;
+      handler.postDelayed(()->{
+        if(!liveTab(t)||active!=t||t.home||t.deferred||gecko!=failed||!foreground||tabsDialog!=null)return;
+        if(bindTabDisplay(t.session,true)){
+          activateBoundDisplay(t);sync();
+          if(verifyAfter)scheduleDisplayCheck(t);
+          handler.postDelayed(()->captureTabPreview(t),600);
+        }else toast("탭 화면을 다시 선택해 주세요.");
+      },260);
+    }
+    private void select(Tab t){select(t,false);}
+    private void select(Tab t,boolean forceDisplay){
       if(!liveTab(t))return;
       gecko.resetPullVisual();displayGeneration++;hideKey();Tab previous=active;
       if(previous!=null&&previous!=t){
@@ -716,22 +769,26 @@ public class MainActivity extends Activity {
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
         if(previous.session.isOpen())runtime.getWebExtensionController().setTabActive(previous.session,false);
       }
-      active=t;
+      active=t;boolean attached=true;
       if(t.home||t.deferred){
-        TabSessionBinding.switchTo(gecko.getSession(),null,gecko::releaseSession,gecko::setSession);
-        gecko.setVisibility(View.INVISIBLE);
+        bindTabDisplay(null,false);
         if(t.deferred)showDeferredPanel(t);else if(homePanel==null||previous!=t)showHomePanel();
       }else{
-        removeHomePanel();gecko.setVisibility(View.VISIBLE);
-        TabSessionBinding.switchTo(gecko.getSession(),t.session,gecko::releaseSession,gecko::setSession);
+        removeHomePanel();attached=bindTabDisplay(t.session,forceDisplay);
       }
-      // Releasing a Gecko display may deactivate it, including a playing background tab.
+      // Releasing only the view's display retains each session, including media,
+      // back/forward history, document state, cookies and scroll position.
       if(previous!=null&&previous!=t&&previous.session.isOpen())previous.session.setActive(desired[1]&&previous.playing);
-      if(t.session.isOpen()){runtime.getWebExtensionController().setTabActive(t.session,true);if(!t.home&&!t.deferred)t.session.setActive(true);}
+      if(t.session.isOpen()){
+        if(!t.home&&!t.deferred&&attached)activateBoundDisplay(t);
+        else runtime.getWebExtensionController().setTabActive(t.session,true);
+      }
       sync();persistTabs();
-      if(!t.home&&!t.deferred&&previous!=t){
-        handler.postDelayed(()->captureTabPreview(t),450);
-        scheduleDisplayCheck(t);
+      if(!t.home&&!t.deferred){
+        if(!attached)retryTabDisplay(t,true);
+        else if(previous!=t||forceDisplay){
+          handler.postDelayed(()->captureTabPreview(t),450);scheduleDisplayCheck(t);
+        }
       }
     }
     // Wait for the Activity window to regain focus after the full-screen tab dialog.
@@ -795,19 +852,12 @@ public class MainActivity extends Activity {
     private void displaySample(Tab t,int generation,boolean confirm,boolean suspect){
       if(!suspect||!displayCheckTarget(t,generation))return;
       if(!confirm){handler.postDelayed(()->checkDisplay(t,generation,true),350);return;}
-      // One recovery per activation. Reattach the exact same open session, never navigate.
+      // One recovery per activation, also using a new native surface.
       displayGeneration++;
-      try{
-        gecko.releaseSession();gecko.setSession(t.session);t.session.setActive(true);
-        runtime.getWebExtensionController().setTabActive(t.session,true);
-        gecko.requestNewSurface();gecko.requestLayout();gecko.invalidate();
+      if(bindTabDisplay(t.session,true)){
+        activateBoundDisplay(t);
         handler.postDelayed(()->captureTabPreview(t),600);
-      }catch(RuntimeException e){
-        android.util.Log.w("KaryBrowser","Unable to restore tab display",e);
-        if(gecko.getSession()==null&&liveTab(t)&&active==t&&t.session.isOpen()){
-          try{gecko.setSession(t.session);t.session.setActive(true);}catch(RuntimeException ignored){}
-        }
-      }
+      }else retryTabDisplay(t,false);
     }
     private void showDeferredPanel(Tab t){
       removeHomePanel();
@@ -948,9 +998,9 @@ public class MainActivity extends Activity {
     private void sync(){refreshTabletTabs();if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
     private void captureTabPreview(Tab t){
       if(closing||t==null||t!=active||t.home||t.deferred||gecko==null||gecko.getSession()!=t.session||!gecko.isAttachedToWindow())return;
-      String url=t.url;int generation=++t.previewGeneration;
-      try{gecko.capturePixels().accept(result->runOnUiThread(()->{
-        if(closing||!tabs.contains(t)||t!=active||gecko.getSession()!=t.session||t.home||generation!=t.previewGeneration||!url.equals(t.url)||!(result instanceof Bitmap))return;
+      String url=t.url;int generation=++t.previewGeneration;final PullRefreshView source=gecko;
+      try{source.capturePixels().accept(result->runOnUiThread(()->{
+        if(closing||!tabs.contains(t)||t!=active||gecko!=source||gecko.getSession()!=t.session||t.home||generation!=t.previewGeneration||!url.equals(t.url)||!(result instanceof Bitmap))return;
         Bitmap image=(Bitmap)result;if(image.getWidth()<=0||image.getHeight()<=0)return;
         // A transient black compositor frame must not replace a good thumbnail.
         if(nearlyBlack(image)&&t.thumbnail!=null&&url.equals(t.thumbnailUrl)&&!nearlyBlack(t.thumbnail))return;
@@ -1117,7 +1167,7 @@ public class MainActivity extends Activity {
       if(wasActive){
         if(fullscreen){if(t.session.isOpen())t.session.exitFullScreen();setFull(false);}
         if(t.session.isOpen())runtime.getWebExtensionController().setTabActive(t.session,false);
-        if(gecko.getSession()==t.session)gecko.releaseSession();
+        if(gecko.getSession()==t.session)bindTabDisplay(null,true);
         active=null;removeHomePanel();
       }
       offlineCapture.forget(t.session);if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.siteIcon=null;t.siteIconPage="";t.previewGeneration++;
@@ -1267,7 +1317,7 @@ public class MainActivity extends Activity {
       hideKey();if(tabsDialog!=null)tabsDialog.dismiss();tabPreviewViews.clear();
       if(fullscreen)setFull(false);
       ArrayList<Tab> oldTabs=new ArrayList<>(tabs);tabs.clear();active=null;mediaOwner=null;refreshTabletTabs();
-      if(gecko.getSession()!=null)gecko.releaseSession();gecko.setVisibility(View.INVISIBLE);removeHomePanel();
+      bindTabDisplay(null,true);removeHomePanel();
       presentAddress(false);progress.setAlpha(0);
       boolean closedSessions=true;
       for(GeckoSession s:new ArrayList<>(resetPendingSessions)){
@@ -1495,10 +1545,14 @@ public class MainActivity extends Activity {
         if(!hasWindowFocus()||closing)return;
         boolean returning=overviewReturn;
         finishOverviewReturn();
-        if(liveTab(active)&&tabsDialog==null&&!active.home&&!active.deferred
-          &&active.session.isOpen()&&gecko.getSession()==active.session){
-          active.session.setActive(true);gecko.requestLayout();gecko.invalidate();
-          if(!returning)scheduleDisplayCheck(active);
+        if(liveTab(active)&&tabsDialog==null&&!active.home&&!active.deferred&&active.session.isOpen()){
+          Tab t=active;
+          if(gecko.getSession()!=t.session||gecko.getVisibility()!=View.VISIBLE){
+            if(!bindTabDisplay(t.session,true)){retryTabDisplay(t,true);return;}
+            sync();
+          }
+          activateBoundDisplay(t);
+          if(!returning)scheduleDisplayCheck(t);
         }
       });
     }

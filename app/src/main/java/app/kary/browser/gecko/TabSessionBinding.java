@@ -51,10 +51,12 @@ final class TabSessionBinding {
         }
         boolean ready(){return released&&decided&&allowed&&!cancelled&&dy>=threshold&&Math.abs(dx)<=dy*.75f;}
     }
-    static <S> boolean switchTo(S displayed,S target,Runnable release,Consumer<S> attach) {
-        if(displayed==target)return false;
-        if(displayed!=null)release.run();
-        if(target!=null)attach.accept(target);
+    // Native display surfaces are never recycled across session boundaries.
+    // A forced rebind also replaces the surface for an already-selected tab.
+    static <S> boolean switchDisplay(S displayed,S target,boolean force,Runnable discard,Consumer<S> install) {
+        if(!force&&displayed==target)return false;
+        discard.run();
+        install.accept(target);
         return true;
     }
 }
