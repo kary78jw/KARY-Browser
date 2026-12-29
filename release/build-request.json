@@ -1,15 +1,14 @@
 {
-  "versionName": "2.0.25",
-  "versionCode": 26,
+  "versionName": "2.0.26",
+  "versionCode": 27,
   "request": "Owner explicitly approved official ARM64 release on main with the original signing key and existing automatic update channel",
   "changes": [
-    "태블릿 저장한 페이지 팝업 및 탭·주소창 높이 최적화",
-    "홈 아이콘 라운드 개선 및 스크롤 도구 모음 애니메이션·고정 웹 버튼 위치 개선",
-    "주소창 보안 표시, HTTPS 전용 모드, 엄격한 보안 DNS",
-    "시크릿 탭, 사이트 권한 관리, 전체 개인정보 삭제",
-    "오프라인 입력값 제외 및 웹 파일 다운로드·첨부",
-    "치지직 전용 광고 차단 제거, uBlock Origin 및 백그라운드 재생 유지",
-    "카메라·마이크·위치 하드웨어 선택 사항으로 선언, 앱 이름 KARY Browser 유지"
+    "웹사이트 고정 하단바 위치 및 주소창·하단바의 뷰포트 계산 개선",
+    "웹 하단 메뉴와 구매 버튼의 터치 처리 안정화 및 스크롤 애니메이션 유지",
+    "아래로 당겨 새로고침 기능 개선 및 KARY 실드 회전 표시 유지",
+    "주소창 오른쪽 새로고침 버튼을 보안 연결 아이콘으로 교체하고 기존 좌측 보안 표시 제거",
+    "정상 HTTPS·보안 미확인·시크릿 상태별 보안 아이콘 및 연결 정보 확인",
+    "휴대폰·태블릿 공통 적용 및 기존 서명 인증서와 자동 업데이트 채널 유지"
   ],
   "attempt": 1
 }
