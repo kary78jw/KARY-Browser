@@ -72,6 +72,15 @@ jobs:
           if [[ "$REFRESH" == "true" ]]; then
             python3 tools/refresh_components.py --report "$OUT/changes.json"
           fi
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            python3 - "$OUT/changes.json" <<'PY'
+          import json,sys
+          marker=json.load(open("release/build-request.json"))
+          changes=marker["changes"]
+          assert isinstance(changes,list) and all(isinstance(x,str) for x in changes)
+          with open(sys.argv[1],"w") as f: json.dump(changes,f,ensure_ascii=False)
+          PY
+          fi
       - name: Plan monotonic release version
         id: plan
         env:
@@ -113,7 +122,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$OUT/tests"
           SRC=app/src/main/java/app/kary/browser/gecko
-          javac -d "$OUT/tests" "$SRC/BrowserRules.java" "$SRC/UpdatePolicy.java" "$SRC/OfflineArchive.java" "$SRC/TabSessionBinding.java" "$SRC/SecureDnsPolicy.java" "$SRC/ResponsiveLayout.java" "$SRC/SiteIconPolicy.java" tests/SiteIconPolicyTest.java tests/BrowserRulesTest.java tests/UpdatePolicyTest.java tests/OfflineArchiveTest.java tests/TabSessionBindingTest.java tests/SecureDnsPolicyTest.java tests/ResponsiveLayoutTest.java
+          javac -d "$OUT/tests" "$SRC/BrowserRules.java" "$SRC/UpdatePolicy.java" "$SRC/OfflineArchive.java" "$SRC/TabSessionBinding.java" "$SRC/SecureDnsPolicy.java" "$SRC/ResponsiveLayout.java" "$SRC/SiteIconPolicy.java" "$SRC/PrivacyRules.java" tests/PrivacyRulesTest.java tests/SiteIconPolicyTest.java tests/BrowserRulesTest.java tests/UpdatePolicyTest.java tests/OfflineArchiveTest.java tests/TabSessionBindingTest.java tests/SecureDnsPolicyTest.java tests/ResponsiveLayoutTest.java
           java -cp "$OUT/tests" app.kary.browser.gecko.BrowserRulesTest
           java -cp "$OUT/tests" app.kary.browser.gecko.UpdatePolicyTest
           java -cp "$OUT/tests" app.kary.browser.gecko.OfflineArchiveTest
@@ -121,8 +130,11 @@ jobs:
           java -cp "$OUT/tests" app.kary.browser.gecko.SecureDnsPolicyTest
           java -cp "$OUT/tests" app.kary.browser.gecko.ResponsiveLayoutTest
           java -cp "$OUT/tests" app.kary.browser.gecko.SiteIconPolicyTest
+          java -cp "$OUT/tests" app.kary.browser.gecko.PrivacyRulesTest
           node tests/test_site_icons.cjs
           node --check app/src/main/assets/offline-capture/capture.js
+          npm install --prefix "$RUNNER_TEMP/kary-fixtures" --no-save --no-audit --no-fund jsdom@26.1.0
+          NODE_PATH="$RUNNER_TEMP/kary-fixtures/node_modules" node tests/test_offline_capture.cjs
           python3 tests/test_release_automation.py
       - name: Build and lint against actual pinned GeckoView AAR
         if: steps.plan.outputs.publish == 'true'
@@ -163,6 +175,12 @@ jobs:
           "$bt/zipalign" -c -P 16 4 "$OUT/KARY-Browser-Gecko.apk"
           python3 tools/make_update_manifest.py "$OUT/KARY-Browser-Gecko.apk" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/KARY-Browser-Gecko.apk" -o "$OUT/update.json" --notes "$(cat "$OUT/notes.txt")" --aapt "$bt/aapt" --apksigner "$bt/apksigner"
           # make_update_manifest enforces the known KARY signing certificate.
+          python3 - "$OUT/update.json" "$OUT/KARY-Browser-Gecko.apk" "$TAG" <<'PY'
+          import json,sys,zipfile
+          j=json.load(open(sys.argv[1])); assert "v"+j["versionName"]==sys.argv[3]
+          with zipfile.ZipFile(sys.argv[2]) as z:
+              assert {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}=={"arm64-v8a"}
+          PY
       - name: Commit verified release sources and archive
         if: steps.plan.outputs.publish == 'true'
         run: |

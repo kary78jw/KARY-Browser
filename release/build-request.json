@@ -1,13 +1,15 @@
 {
-  "versionName": "2.0.24",
-  "versionCode": 25,
-  "request": "Owner explicitly approved official ARM64 release on main",
+  "versionName": "2.0.25",
+  "versionCode": 26,
+  "request": "Owner explicitly approved official ARM64 release on main with the original signing key and existing automatic update channel",
   "changes": [
-    "Restore saved-page popup shape with rounded corners; move item options to the right and remove redundant title",
-    "Long-press and reorder bookmarks and saved pages; persist user order",
-    "Handle verified HTTPS app links and delayed Airbridge redirects for Ohouse",
-    "Preserve Toss shopping deep-link destination and launch the installed Toss app",
-    "Keep existing pages, design, ad blocking, app ID, original signing certificate, and update channel"
+    "태블릿 저장한 페이지 팝업 및 탭·주소창 높이 최적화",
+    "홈 아이콘 라운드 개선 및 스크롤 도구 모음 애니메이션·고정 웹 버튼 위치 개선",
+    "주소창 보안 표시, HTTPS 전용 모드, 엄격한 보안 DNS",
+    "시크릿 탭, 사이트 권한 관리, 전체 개인정보 삭제",
+    "오프라인 입력값 제외 및 웹 파일 다운로드·첨부",
+    "치지직 전용 광고 차단 제거, uBlock Origin 및 백그라운드 재생 유지",
+    "카메라·마이크·위치 하드웨어 선택 사항으로 선언, 앱 이름 KARY Browser 유지"
   ],
   "attempt": 1
 }
