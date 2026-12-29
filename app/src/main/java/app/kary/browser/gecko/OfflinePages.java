@@ -210,7 +210,9 @@ final class OfflinePages {
     }
     @SuppressWarnings("deprecation")
     private void showHtml(Dialog d,FrameLayout body,OfflineArchive.Entry e){
-        WebView web=new WebView(host);WebSettings settings=web.getSettings();
+        WebView web=new WebView(host);
+        // Saved HTML is read-only; never autofill credentials into an offline snapshot.
+        web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(false);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);

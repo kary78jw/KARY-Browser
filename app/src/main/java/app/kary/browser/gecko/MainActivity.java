@@ -20,6 +20,7 @@ public class MainActivity extends Activity {
     private static GeckoRuntime runtime;
     private static final int BG=0xffffffff,PANEL=0xffeef3f4,INK=0xff3a3a3a,MUTED=0xff686868,MINT=0xff65ddc5,MINT_INK=0xff17483f;
     private static final String DEFAULT_HOME_URL="https://m.naver.com/";
+    private static final String ANDROID_AUTOFILL="android_autofill";
     private String homeUrl=DEFAULT_HOME_URL;
     private static final int CHZZK_EXT=2;
     private static final String[] EXT_PATH={"ublock","background-play","chzzk-filter"};
@@ -286,7 +287,7 @@ public class MainActivity extends Activity {
       tabletNavLeft=row();tabletNavLeft.setVisibility(View.GONE);top.addView(tabletNavLeft,new LinearLayout.LayoutParams(-2,-1));
       LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
-      address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+      address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
       address.setOnFocusChangeListener((v,focused)->presentAddress(focused));presentAddress(false);
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
@@ -297,7 +298,7 @@ public class MainActivity extends Activity {
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
       content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
-      gecko=new PullRefreshView();gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
+      gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
       homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
@@ -765,7 +766,7 @@ public class MainActivity extends Activity {
       LinearLayout page=column();homePage=page;page.setPadding(dp(12),dp(76),dp(12),dp(16));scroll.addView(page,new ScrollView.LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL));
       LinearLayout homeField=row();homeField.setBackground(rounded(PANEL,24));
       LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(54));searchParams.setMargins(dp(12),0,dp(12),dp(24));page.addView(homeField,searchParams);
-      homeSearch=new EditText(this);homeSearch.setSingleLine(true);homeSearch.setTextSize(16);homeSearch.setTextColor(INK);homeSearch.setHintTextColor(MUTED);homeSearch.setHint("검색 또는 주소 입력");homeSearch.setBackgroundColor(Color.TRANSPARENT);homeSearch.setPadding(dp(18),0,0,0);homeSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);homeSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+      homeSearch=new EditText(this);homeSearch.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);homeSearch.setSingleLine(true);homeSearch.setTextSize(16);homeSearch.setTextColor(INK);homeSearch.setHintTextColor(MUTED);homeSearch.setHint("검색 또는 주소 입력");homeSearch.setBackgroundColor(Color.TRANSPARENT);homeSearch.setPadding(dp(18),0,0,0);homeSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);homeSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
       homeField.addView(homeSearch,new LinearLayout.LayoutParams(0,-1,1));
       final EditText input=homeSearch;Runnable submit=()->{String u=BrowserRules.destination(input.getText().toString());if(!u.isEmpty())go(u);};
       homeSearch.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_SEARCH||a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){submit.run();return true;}return false;});
@@ -1364,6 +1365,29 @@ public class MainActivity extends Activity {
       sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{MINT,0xffaebabb}));
       sw.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0xffc3f3e8,0xffdfe5e5}));
     }
+    // Login autofill is delegated to the Android-selected provider. KARY does
+    // not implement a password vault or access the provider's stored credentials.
+    private void applyAndroidAutofill(boolean enabled){
+      if(gecko==null)return;
+      gecko.setImportantForAutofill(enabled?View.IMPORTANT_FOR_AUTOFILL_YES:View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+      gecko.setAutofillEnabled(enabled);
+      if(!enabled){
+        android.view.autofill.AutofillManager manager=getSystemService(android.view.autofill.AutofillManager.class);
+        if(manager!=null)manager.cancel();
+      }
+    }
+    private void addAndroidAutofillSetting(LinearLayout list){
+      Switch sw=new Switch(this);sw.setText("안드로이드 자동 완성");sw.setTextColor(INK);sw.setTextSize(15);
+      tintSettingSwitch(sw);sw.setPadding(dp(12),dp(2),dp(12),dp(2));
+      sw.setChecked(prefs.getBoolean(ANDROID_AUTOFILL,true));list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
+      sw.setOnCheckedChangeListener((button,enabled)->{
+        prefs.edit().putBoolean(ANDROID_AUTOFILL,enabled).apply();applyAndroidAutofill(enabled);
+        if(enabled){
+          android.view.autofill.AutofillManager manager=getSystemService(android.view.autofill.AutofillManager.class);
+          if(manager==null||!manager.isEnabled())toast("휴대폰 설정에서 기본 자동 완성 서비스를 선택해 주세요.");
+        }
+      });
+    }
     private void addSecureDnsSetting(LinearLayout list){
       LinearLayout section=column();section.setPadding(dp(12),dp(2),dp(12),dp(4));list.addView(section,new LinearLayout.LayoutParams(-1,-2));
       Switch enabled=new Switch(this);enabled.setText("보안 DNS (DoH)");enabled.setTextColor(INK);enabled.setTextSize(15);tintSettingSwitch(enabled);
@@ -1399,6 +1423,7 @@ public class MainActivity extends Activity {
         switches[i]=sw;refreshSettingSwitch(i);sw.setOnCheckedChangeListener((button,checked)->requestExtensionSetting(n,checked));
         list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
       }
+      addAndroidAutofillSetting(list);
       addSecureDnsSetting(list);
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
       showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
