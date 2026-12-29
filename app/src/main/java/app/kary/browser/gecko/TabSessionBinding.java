@@ -113,20 +113,25 @@ final class TabSessionBinding {
             return Math.round(Math.max(0,naturalPixels)*clamp(fraction));
         }
         static final class Geometry {
-            final int topVisible,bottomVisible,topMargin,bottomMargin;
+            final int topVisible,bottomVisible,topMargin,bottomMargin,dynamicToolbarMax,bottomClipping;
             final float topTranslation,bottomTranslation,pageTranslation;
-            Geometry(int top,int bottom,float fraction,boolean moving){
+            Geometry(int top,int bottom,float fraction,boolean dynamicViewport){
                 float f=clamp(fraction);
                 top=Math.max(0,top);bottom=Math.max(0,bottom);
                 float topShown=top*f,bottomShown=bottom*f;
                 topVisible=Math.round(topShown);bottomVisible=Math.round(bottomShown);
-                topMargin=moving?0:topVisible;bottomMargin=moving?0:bottomVisible;
-                // Round only settled layout margins; GPU transforms keep subpixel precision.
-                topTranslation=topShown-top;bottomTranslation=bottom-bottomShown;pageTranslation=moving?topShown:0f;
+                // Dynamic web pages stay full-height even when both toolbars have settled.
+                // Native panels and keyboard/fullscreen flows keep their measured bounds.
+                topMargin=dynamicViewport?0:topVisible;bottomMargin=dynamicViewport?0:bottomVisible;
+                topTranslation=topShown-top;bottomTranslation=bottom-bottomShown;pageTranslation=dynamicViewport?topShown:0f;
+                dynamicToolbarMax=dynamicViewport?top+bottom:0;
+                // Translating the full surface down by topShown obscures that many
+                // extra pixels at its bottom, in addition to the bottom toolbar.
+                bottomClipping=dynamicViewport?Math.min(dynamicToolbarMax,Math.round(topShown+bottomShown)):0;
             }
         }
-        static Geometry geometry(int top,int bottom,float fraction,boolean moving){
-            return new Geometry(top,bottom,fraction,moving);
+        static Geometry geometry(int top,int bottom,float fraction,boolean dynamicViewport){
+            return new Geometry(top,bottom,fraction,dynamicViewport);
         }
         static long durationMs(float from,float to){
             return Math.max(110L,Math.round((to<from?340f:300f)*Math.abs(clamp(to)-clamp(from))));

@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private LinearLayout topChrome;
     private ValueAnimator chromeAnimator;
     private float chromeFraction=1f,chromeTarget=1f;
+    private int chromeMaxHeight,chromeBottomClip;
     private PullRefreshView gecko;
     private PullRefreshIndicator pullIndicator;
     private View homePanel;
@@ -209,6 +210,11 @@ public class MainActivity extends Activity {
       int layer=moving&&!tabletToolbar&&bottomChromeSlot.isHardwareAccelerated()?View.LAYER_TYPE_HARDWARE:View.LAYER_TYPE_NONE;
       if(bottomChromeSlot.getLayerType()!=layer)bottomChromeSlot.setLayerType(layer,null);
     }
+    private boolean useDynamicWebViewport(){
+      // Keep native home/recovery screens, the keyboard and fullscreen on ordinary measured bounds.
+      return active!=null&&!active.home&&!active.deferred&&!active.recovery.lost()
+        &&BrowserRules.webUrl(active.url)&&!fullscreen&&!imeVisible&&!clearingBrowsingData;
+    }
     private void setChromeFraction(float fraction,boolean moving){
       if(topChromeSlot==null||bottomChromeSlot==null||topChrome==null||content==null)return;
       chromeFraction=TabSessionBinding.ChromeMotion.clamp(fraction);
@@ -218,15 +224,18 @@ public class MainActivity extends Activity {
         ViewGroup.LayoutParams p=topChrome.getLayoutParams();p.height=topPixels;topChrome.setLayoutParams(p);
       }
       sizeChromeSlot(topChromeSlot,topPixels);sizeChromeSlot(bottomChromeSlot,bottomPixels);
-      TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(topPixels,bottomPixels,chromeFraction,moving);
-      // During motion the page is measured once at the expanded size. The bars
-      // and page then move via translations, not repeated Gecko surface resizes.
-      // At rest restore the exact visible viewport, including fixed web content.
+      TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(topPixels,bottomPixels,chromeFraction,useDynamicWebViewport());
+      // Keep a single full-height Gecko surface throughout normal browsing.
+      // Its bottom extends by the top translation as well as the visible bottom bar:
+      // report BOTH to Gecko so bottom-fixed checkout buttons follow the real visible edge.
+      // Do not resize the surface at the beginning or end of a toolbar animation.
       FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)content.getLayoutParams();
       if(p.topMargin!=g.topMargin||p.bottomMargin!=g.bottomMargin){
         p.topMargin=g.topMargin;p.bottomMargin=g.bottomMargin;content.setLayoutParams(p);
       }
       if(content.getTranslationY()!=g.pageTranslation)content.setTranslationY(g.pageTranslation);
+      chromeMaxHeight=g.dynamicToolbarMax;chromeBottomClip=g.bottomClipping;
+      if(gecko!=null)gecko.applyChromeClipping(chromeMaxHeight,chromeBottomClip);
       setBottomChromeLayer(moving);
       renderChromeSlot(topChromeSlot,topPixels,g.topTranslation,chromeFraction);
       renderChromeSlot(bottomChromeSlot,bottomPixels,g.bottomTranslation,chromeFraction);
@@ -406,7 +415,8 @@ public class MainActivity extends Activity {
       setContentView(root);
       root.setOnApplyWindowInsetsListener((v,i)->{
         if(Build.VERSION.SDK_INT>=30){
-          imeVisible=i.isVisible(WindowInsets.Type.ime());if(imeVisible)resetScrollChrome();
+          boolean keyboard=i.isVisible(WindowInsets.Type.ime());
+          if(imeVisible!=keyboard){imeVisible=keyboard;resetScrollChrome();}
           android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
           v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);
         }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
@@ -852,7 +862,7 @@ public class MainActivity extends Activity {
       t.progress=100;t.back=false;t.forward=false;
       t.dnsAttempt.complete();clearMedia(t);
       if(t==active){
-        displayGeneration++;gecko.resetPullVisual();if(fullscreen)setFull(false);
+        displayGeneration++;gecko.resetPullVisual();if(fullscreen)setFull(false);resetScrollChrome();
         if(gecko.getSession()==session)bindTabDisplay(null,true);
         if(!t.home&&!t.deferred)showEngineRecoveryPanel(t);
         handler.post(()->{if(t==active&&foregroundReady())recoverLostTab(t,false);});
@@ -1093,7 +1103,30 @@ public class MainActivity extends Activity {
       private int generation;
       private float tapX,tapY;private long tapStarted;private boolean appTap;
       private final Runnable loadingTimeout=()->stopPullLoading(loadingTab);
-      PullRefreshView(){super(MainActivity.this);}
+      private int configuredToolbarMax=-1,configuredBottomClip=-1;
+      PullRefreshView(){
+        super(MainActivity.this);
+        addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+          if(r-l==or-ol&&b-t==ob-ot)return;
+          // A newly sized Gecko surface can reapply its maximum toolbar height.
+          // Re-send the current clip after layout without restarting the animation.
+          post(()->{
+            if(closing||this!=gecko||!isAttachedToWindow())return;
+            applyChromeClipping(chromeMaxHeight,chromeBottomClip);
+            setVerticalClipping(chromeBottomClip);
+          });
+        });
+      }
+      void applyChromeClipping(int max,int clip){
+        max=Math.max(0,max);clip=Math.max(0,Math.min(max,clip));
+        if(configuredToolbarMax!=max){
+          // GeckoView resets clipping to zero whenever the maximum height changes.
+          // Publish the maximum first, then the actual clipped height.
+          if(configuredBottomClip>max)setVerticalClipping(0);
+          setDynamicToolbarMaxHeight(max);configuredToolbarMax=max;configuredBottomClip=-1;
+        }
+        if(configuredBottomClip!=clip){setVerticalClipping(clip);configuredBottomClip=clip;}
+      }
       private void cancelPull(){pull=null;target=null;if(loadingTab==null&&pullIndicator!=null)pullIndicator.hide();}
       private void updatePullVisual(TabSessionBinding.PullGesture g){
         if(pull!=g||g.released||loadingTab!=null||pullIndicator==null)return;
@@ -1186,13 +1219,15 @@ public class MainActivity extends Activity {
             fresh.setVisibility(View.INVISIBLE);
             applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));
             try{
-              if(session!=null){fresh.setSession(session);fresh.setVisibility(View.VISIBLE);}
+              if(session!=null){fresh.setSession(session);fresh.applyChromeClipping(chromeMaxHeight,chromeBottomClip);fresh.setVisibility(View.VISIBLE);}
             }finally{
               // Keep the pull indicator and any other content overlays on top.
               content.addView(fresh,0,new FrameLayout.LayoutParams(-1,-1));
             }
           });
         if(!changed)old.setVisibility(target==null?View.INVISIBLE:View.VISIBLE);
+        // Also handle engine loss and native panels which require static bounds.
+        setChromeFraction(chromeFraction,chromeAnimator!=null&&chromeAnimator.isRunning());
         return gecko.getSession()==target&&(target==null||gecko.getVisibility()==View.VISIBLE);
       }catch(RuntimeException e){
         gecko.setVisibility(View.INVISIBLE);
