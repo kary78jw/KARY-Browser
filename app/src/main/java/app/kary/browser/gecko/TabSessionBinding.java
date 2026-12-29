@@ -43,6 +43,14 @@ final class TabSessionBinding {
             dx=x-this.x;dy=y-this.y;
             if(dy< -slop||(Math.abs(dx)>slop&&Math.abs(dx)>Math.max(0,dy)*.75f))cancelled=true;
         }
+        // Scroll direction flags describe browser-handled input. For unhandled
+        // input only the explicit vertical overscroll permission is meaningful.
+        // Website-handled and Gecko-internally-consumed input never reloads.
+        static boolean allowsOverscrollTop(boolean browserHandled,boolean unhandled,
+                                           boolean canScrollTop,boolean verticalOverscroll){
+            return (browserHandled||unhandled)&&verticalOverscroll
+                &&(!browserHandled||!canScrollTop);
+        }
         void resolve(boolean allow){decided=true;allowed=allow;}
         void release(){released=true;}
         float visualFraction(){

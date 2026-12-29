@@ -762,7 +762,8 @@ public class MainActivity extends Activity {
           if(!liveTab(t)||t.recovery.lost())return;
           t.scrollY=y;
           if(t!=active||gecko==null||gecko.getSession()!=s)return;
-          if(y>0)gecko.cancelPull();
+          // The scroll delegate also reports viewport changes and restored offsets.
+          // Pull-to-refresh uses Gecko's gesture hit-test, not this cached position.
           if(scrollChrome.update(y,canAutoHideChrome(t),SystemClock.uptimeMillis()))applyChromeVisibility(true);
         }
       });
@@ -1087,25 +1088,30 @@ public class MainActivity extends Activity {
       select(t,true);
       if(t.deferred)openDeferred(t);
     }
-    private boolean reloadTab(Tab t,boolean loadedWebOnly){
+    private boolean reloadTab(Tab t,boolean webOnly){
       if(!liveTab(t)||t!=active||t.home||prefs.getBoolean(RESET_PENDING,false))return false;
       if(t.deferred){openDeferred(t);return false;}
       if(t.recovery.lost())return recoverLostTab(t,true);
-      if(t.waitingRecoveryPage&&!loadedWebOnly&&BrowserRules.webUrl(t.url)){
+      if(t.waitingRecoveryPage&&!webOnly&&BrowserRules.webUrl(t.url)){
         // Explicit toolbar retry targets the saved address, not about:blank.
         t.lastSessionState=null;go(t.url);return true;
       }
       if(t.pendingUrl!=null||!t.session.isOpen()||gecko.getSession()!=t.session)return false;
-      if(loadedWebOnly&&(!BrowserRules.webUrl(t.url)||t.progress<100))return false;
-      // Mark the load before calling Gecko to prevent repeated taps from queuing a second reload.
+      if(webOnly&&(!BrowserRules.webUrl(t.url)||t.waitingRecoveryPage))return false;
+      // A stalled or partially loaded web page must also be manually refreshable.
+      // Mark the new load before asking Gecko to reload.
       int previous=t.progress;
       try{t.dnsAttempt.begin(t.url,dnsPolicy.active,false);t.progress=1;displayGeneration++;sync();t.session.reload();return true;}
       catch(RuntimeException e){t.progress=previous;sync();toast("새로고침할 수 없습니다.");return false;}
     }
     private boolean canPullRefresh(Tab t){
-      return liveTab(t)&&t==active&&!t.home&&!t.deferred&&t.pendingUrl==null&&t.progress>=100
-        &&t.scrollY<=0&&!fullscreen&&foreground&&hasWindowFocus()&&!prefs.getBoolean(RESET_PENDING,false)
-        &&BrowserRules.webUrl(t.url)&&t.session.isOpen()&&gecko.getSession()==t.session;
+      // Eligibility is based on a live visible web session. Gecko's per-gesture
+      // input detail decides whether the touched scroll chain is at its top.
+      // A stale scroll callback or a load stuck below 100% must not disable refresh.
+      return liveTab(t)&&t==active&&!t.home&&!t.deferred&&!t.recovery.lost()&&!t.waitingRecoveryPage
+        &&t.pendingUrl==null&&!fullscreen&&!imeVisible&&foreground&&hasWindowFocus()
+        &&!prefs.getBoolean(RESET_PENDING,false)&&BrowserRules.webUrl(t.url)&&t.session.isOpen()
+        &&gecko!=null&&gecko.getVisibility()==View.VISIBLE&&gecko.getSession()==t.session;
     }
     // One small rotating Shield K, inside the same 36dp circular holder.
     private final class PullRefreshIndicator extends View {
@@ -1206,7 +1212,7 @@ public class MainActivity extends Activity {
         if(pull!=g)return;
         if(!g.released)return;
         if(!g.decided)return; // The engine can finish its hit-test shortly after ACTION_UP.
-        Tab t=target;boolean refresh=g.ready()&&generation==displayGeneration&&canPullRefresh(t);
+        Tab t=target;boolean refresh=g.ready()&&loadingTab==null&&generation==displayGeneration&&canPullRefresh(t);
         if(!refresh){cancelPull();return;}
         pull=null;target=null;
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);startPullLoading(t);
@@ -1219,17 +1225,18 @@ public class MainActivity extends Activity {
           beginChromeTap(e);
           appTap=e.getPointerCount()==1;tapX=e.getRawX();tapY=e.getRawY();tapStarted=SystemClock.uptimeMillis();
           cancelPull();
-          if(e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER||!canPullRefresh(active))return super.onTouchEvent(e);
+          if(e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER||loadingTab!=null
+             ||!canPullRefresh(active)||shouldPinOnScreen())return super.onTouchEvent(e);
           final TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(e.getRawX(),e.getRawY(),dp(88),ViewConfiguration.get(MainActivity.this).getScaledTouchSlop());
           pull=g;target=active;generation=displayGeneration;
           // This replaces (rather than duplicates) the normal Gecko ACTION_DOWN dispatch.
           onTouchEventForDetailResult(e).accept(detail->runOnUiThread(()->{
             if(pull!=g)return;
-            g.resolve(detail!=null
-              &&detail.handledResult()!=PanZoomController.INPUT_RESULT_HANDLED_CONTENT
-              &&detail.handledResult()!=PanZoomController.INPUT_RESULT_IGNORED
-              &&(detail.scrollableDirections()&PanZoomController.SCROLLABLE_FLAG_TOP)==0
-              &&(detail.overscrollDirections()&PanZoomController.OVERSCROLL_FLAG_VERTICAL)!=0);
+            g.resolve(detail!=null&&TabSessionBinding.PullGesture.allowsOverscrollTop(
+              detail.handledResult()==PanZoomController.INPUT_RESULT_HANDLED,
+              detail.handledResult()==PanZoomController.INPUT_RESULT_UNHANDLED,
+              (detail.scrollableDirections()&PanZoomController.SCROLLABLE_FLAG_TOP)!=0,
+              (detail.overscrollDirections()&PanZoomController.OVERSCROLL_FLAG_VERTICAL)!=0));
             updatePullVisual(g);finishPull(g);
           }),error->runOnUiThread(()->{if(pull==g)cancelPull();}));
           return true;
@@ -1260,7 +1267,9 @@ public class MainActivity extends Activity {
         if(action==MotionEvent.ACTION_UP&&g!=null){
           g.release();final TabSessionBinding.PullGesture ended=g;
           handler.post(()->finishPull(ended));
-          handler.postDelayed(()->{if(pull==ended)cancelPull();},400);
+          // APZ may wait for web touch listeners before returning its decision.
+          // Allow a bounded late result, but never refresh without authorization.
+          handler.postDelayed(()->{if(pull==ended)cancelPull();},1500);
         }
         return handled;
       }

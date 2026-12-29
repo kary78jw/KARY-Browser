@@ -61,6 +61,15 @@ public class TabSessionBindingTest {
         System.out.println("Tab session binding, pull-refresh, scroll chrome and foreground recovery checks passed");
     }
     private static void testPullGestures(){
+        // Use the input result from the actual touched scroll chain, even when
+        // the previous root scroll callback or page progress has not caught up.
+        check(TabSessionBinding.PullGesture.allowsOverscrollTop(true,false,false,true));
+        check(!TabSessionBinding.PullGesture.allowsOverscrollTop(true,false,true,true));
+        check(!TabSessionBinding.PullGesture.allowsOverscrollTop(true,false,false,false));
+        check(TabSessionBinding.PullGesture.allowsOverscrollTop(false,true,true,true));
+        check(TabSessionBinding.PullGesture.allowsOverscrollTop(false,true,false,true));
+        check(!TabSessionBinding.PullGesture.allowsOverscrollTop(false,true,false,false));
+        check(!TabSessionBinding.PullGesture.allowsOverscrollTop(false,false,false,true));
         TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(20,30,88,8);
         g.move(23,130);g.resolve(true);check(!g.ready());g.release();check(g.ready());
         g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(22,130);g.release();check(!g.ready());g.resolve(true);check(g.ready());
