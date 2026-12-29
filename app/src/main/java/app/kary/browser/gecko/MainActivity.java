@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private ResponsiveLayout responsive,tabLayout;
     private final Set<Dialog> responsiveSheets=Collections.newSetFromMap(new WeakHashMap<Dialog,Boolean>());
     private final Runnable resizeUi=this::refreshResponsiveLayout;
-    private FrameLayout content,topChromeSlot,bottomChromeSlot;
+    private FrameLayout content,chromeArea,topChromeSlot,bottomChromeSlot;
     private LinearLayout topChrome;
     private ValueAnimator chromeAnimator;
     private float chromeFraction=1f,chromeTarget=1f;
@@ -178,27 +178,40 @@ public class MainActivity extends Activity {
     }
     private void cancelChromeAnimation(){
       ValueAnimator previous=chromeAnimator;chromeAnimator=null;
-      if(previous!=null){previous.removeAllUpdateListeners();previous.cancel();}
+      if(previous!=null){previous.removeAllUpdateListeners();previous.removeAllListeners();previous.cancel();}
     }
-    private void setChromeSlotHeight(FrameLayout slot,int pixels){
+    private void sizeChromeSlot(FrameLayout slot,int pixels){
       ViewGroup.LayoutParams p=slot.getLayoutParams();
       if(p.height!=pixels){p.height=pixels;slot.setLayoutParams(p);}
-      int visibility=pixels==0?View.GONE:View.VISIBLE;
-      if(slot.getVisibility()!=visibility)slot.setVisibility(visibility);
-      slot.setImportantForAccessibility(pixels==0?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
-    private void setChromeFraction(float fraction){
-      if(topChromeSlot==null||bottomChromeSlot==null||topChrome==null)return;
+    private void renderChromeSlot(FrameLayout slot,int pixels,int visible,boolean topEdge){
+      slot.setTranslationY((topEdge?-1f:1f)*(pixels-visible));
+      int visibility=visible==0?View.INVISIBLE:View.VISIBLE;
+      if(slot.getVisibility()!=visibility){
+        slot.setVisibility(visibility);
+        slot.setImportantForAccessibility(visible==0?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+      }
+    }
+    private void setChromeFraction(float fraction,boolean moving){
+      if(topChromeSlot==null||bottomChromeSlot==null||topChrome==null||content==null)return;
       chromeFraction=TabSessionBinding.ChromeMotion.clamp(fraction);
       int topPixels=top.getLayoutParams().height+progress.getLayoutParams().height;
       int bottomPixels=tabletToolbar?0:bottom.getLayoutParams().height;
       if(topChrome.getLayoutParams().height!=topPixels){
         ViewGroup.LayoutParams p=topChrome.getLayoutParams();p.height=topPixels;topChrome.setLayoutParams(p);
       }
-      // The bars retain their natural measurements inside clipped slots, so text
-      // and buttons slide rather than shrink while the page gains viewport space.
-      setChromeSlotHeight(topChromeSlot,TabSessionBinding.ChromeMotion.visiblePixels(topPixels,chromeFraction));
-      setChromeSlotHeight(bottomChromeSlot,TabSessionBinding.ChromeMotion.visiblePixels(bottomPixels,chromeFraction));
+      sizeChromeSlot(topChromeSlot,topPixels);sizeChromeSlot(bottomChromeSlot,bottomPixels);
+      TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(topPixels,bottomPixels,chromeFraction,moving);
+      // During motion the page is measured once at the expanded size. The bars
+      // and page then move via translations, not repeated Gecko surface resizes.
+      // At rest restore the exact visible viewport, including fixed web content.
+      FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)content.getLayoutParams();
+      if(p.topMargin!=g.topMargin||p.bottomMargin!=g.bottomMargin){
+        p.topMargin=g.topMargin;p.bottomMargin=g.bottomMargin;content.setLayoutParams(p);
+      }
+      content.setTranslationY(g.pageTranslation);
+      renderChromeSlot(topChromeSlot,topPixels,g.topVisible,true);
+      renderChromeSlot(bottomChromeSlot,bottomPixels,g.bottomVisible,false);
     }
     private void applyChromeVisibility(){applyChromeVisibility(false);}
     private void applyChromeVisibility(boolean animate){
@@ -208,13 +221,20 @@ public class MainActivity extends Activity {
       cancelChromeAnimation();chromeTarget=target;
       if(!animate||closing||!foreground||!hasWindowFocus()||!root.isLaidOut()
         ||!ValueAnimator.areAnimatorsEnabled()||chromeFraction==target){
-        setChromeFraction(target);return;
+        setChromeFraction(target,false);return;
       }
-      // Reverse from the currently displayed height, not the previous endpoint.
+      // A reversal starts at the currently rendered position, with no jump or
+      // additional viewport resize. The last frame commits the settled margins.
       ValueAnimator animation=ValueAnimator.ofFloat(chromeFraction,target);
       chromeAnimator=animation;animation.setDuration(TabSessionBinding.ChromeMotion.durationMs(chromeFraction,target));
-      animation.setInterpolator(new PathInterpolator(.2f,0f,.15f,1f));
-      animation.addUpdateListener(a->{if(chromeAnimator==a&&!closing)setChromeFraction((Float)a.getAnimatedValue());});
+      animation.setInterpolator(new PathInterpolator(.22f,.61f,.36f,1f));
+      setChromeFraction(chromeFraction,true);
+      animation.addUpdateListener(a->{if(chromeAnimator==a&&!closing)setChromeFraction((Float)a.getAnimatedValue(),true);});
+      animation.addListener(new android.animation.AnimatorListenerAdapter(){
+        @Override public void onAnimationEnd(android.animation.Animator a){
+          if(chromeAnimator==a){chromeAnimator=null;if(!closing)setChromeFraction(target,false);}
+        }
+      });
       animation.start();
     }
     private void resetScrollChrome(){
@@ -383,7 +403,10 @@ public class MainActivity extends Activity {
       });
       root.addView(tabletTabStrip,new LinearLayout.LayoutParams(-1,0));
       topChromeSlot=new FrameLayout(this);topChromeSlot.setClipChildren(true);topChromeSlot.setClipToPadding(true);
-      root.addView(topChromeSlot,new LinearLayout.LayoutParams(-1,dp(60)));
+      chromeArea=new FrameLayout(this);chromeArea.setClipChildren(true);chromeArea.setClipToPadding(true);
+      root.addView(chromeArea,new LinearLayout.LayoutParams(-1,0,1));
+      topChromeSlot.setBackgroundColor(BG);
+      chromeArea.addView(topChromeSlot,new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP));
       topChrome=column();topChromeSlot.addView(topChrome,new FrameLayout.LayoutParams(-1,dp(60),Gravity.BOTTOM));
       top=row();top.setPadding(dp(8),dp(7),dp(8),dp(7));topChrome.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
       tabletNavLeft=row();tabletNavLeft.setVisibility(View.GONE);top.addView(tabletNavLeft,new LinearLayout.LayoutParams(-2,-1));
@@ -399,12 +422,12 @@ public class MainActivity extends Activity {
       field.addView(shield,0,new LinearLayout.LayoutParams(dp(42),-1));shield.setOnClickListener(v->toggleBookmark());
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));topChrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
-      content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+      content=new FrameLayout(this);content.setBackgroundColor(BG);chromeArea.addView(content,0,new FrameLayout.LayoutParams(-1,-1));
       gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
       bottomChromeSlot=new FrameLayout(this);bottomChromeSlot.setClipChildren(true);bottomChromeSlot.setClipToPadding(true);
       bottomChromeSlot.setBackgroundColor(BG);bottomChromeSlot.setElevation(dp(3));
-      root.addView(bottomChromeSlot,new LinearLayout.LayoutParams(-1,dp(60)));
+      chromeArea.addView(bottomChromeSlot,new FrameLayout.LayoutParams(-1,dp(60),Gravity.BOTTOM));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);
       bottomChromeSlot.addView(bottom,new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goForward();}});

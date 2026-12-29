@@ -130,10 +130,23 @@ public class TabSessionBindingTest {
         check(TabSessionBinding.ChromeMotion.visiblePixels(60,-1f)==0);
         check(TabSessionBinding.ChromeMotion.visiblePixels(60,2f)==60);
         check(TabSessionBinding.ChromeMotion.visiblePixels(0,.5f)==0);
-        check(TabSessionBinding.ChromeMotion.durationMs(0f,1f)==220);
-        check(TabSessionBinding.ChromeMotion.durationMs(1f,0f)==220);
-        check(TabSessionBinding.ChromeMotion.durationMs(.5f,1f)==110);
-        check(TabSessionBinding.ChromeMotion.durationMs(.9f,1f)==80);
+        check(TabSessionBinding.ChromeMotion.durationMs(0f,1f)==300);
+        check(TabSessionBinding.ChromeMotion.durationMs(1f,0f)==340);
+        check(TabSessionBinding.ChromeMotion.durationMs(.5f,1f)==150);
+        check(TabSessionBinding.ChromeMotion.durationMs(.9f,1f)==110);
+        // Animated frames keep the compositor viewport at a stable expanded size.
+        for(int i=0;i<=100;i++){
+            float f=i/100f;
+            TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(60,56,f,true);
+            check(g.topMargin==0&&g.bottomMargin==0&&g.pageTranslation==g.topVisible);
+            check(g.topVisible==Math.round(60*f)&&g.bottomVisible==Math.round(56*f));
+        }
+        TabSessionBinding.ChromeMotion.Geometry shown=TabSessionBinding.ChromeMotion.geometry(60,56,1f,false);
+        check(shown.topMargin==60&&shown.bottomMargin==56&&shown.pageTranslation==0);
+        TabSessionBinding.ChromeMotion.Geometry hidden=TabSessionBinding.ChromeMotion.geometry(60,56,0f,false);
+        check(hidden.topMargin==0&&hidden.bottomMargin==0&&hidden.pageTranslation==0);
+        TabSessionBinding.ChromeMotion.Geometry tablet=TabSessionBinding.ChromeMotion.geometry(72,0,.5f,true);
+        check(tablet.topVisible==36&&tablet.bottomVisible==0&&tablet.pageTranslation==36);
     }
     private static void testForegroundRecovery(){
         TabSessionBinding.ForegroundDisplay resume=new TabSessionBinding.ForegroundDisplay();

@@ -112,8 +112,17 @@ final class TabSessionBinding {
         static int visiblePixels(int naturalPixels,float fraction){
             return Math.round(Math.max(0,naturalPixels)*clamp(fraction));
         }
+        static final class Geometry {
+            final int topVisible,bottomVisible,topMargin,bottomMargin,pageTranslation;
+            Geometry(int top,int bottom,boolean moving){
+                topVisible=top;bottomVisible=bottom;topMargin=moving?0:top;bottomMargin=moving?0:bottom;pageTranslation=moving?top:0;
+            }
+        }
+        static Geometry geometry(int top,int bottom,float fraction,boolean moving){
+            return new Geometry(visiblePixels(top,fraction),visiblePixels(bottom,fraction),moving);
+        }
         static long durationMs(float from,float to){
-            return Math.max(80L,Math.round(220f*Math.abs(clamp(to)-clamp(from))));
+            return Math.max(110L,Math.round((to<from?340f:300f)*Math.abs(clamp(to)-clamp(from))));
         }
     }
     // A real Activity pause/resume (not a dialog focus change) requests exactly
