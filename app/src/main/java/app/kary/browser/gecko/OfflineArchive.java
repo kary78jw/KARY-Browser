@@ -9,6 +9,7 @@ final class OfflineArchive {
     static final long MAX_PDF_BYTES=128L*1024*1024;
     static final int MAX_PAGES=1000;
     static final long MAX_HTML_BYTES=32L*1024*1024;
+    static final int MAX_THUMB_BYTES=256*1024;
     private static final long RESERVED_BYTES=16L*1024*1024;
     private final File directory;
     interface Inspector { int inspect(File file)throws Exception; }
@@ -80,6 +81,17 @@ final class OfflineArchive {
             partial.delete();metaPart.delete();
             if(!committed){target.delete();meta.delete();}
         }
+    }
+    // Thumbnails are optional, private sidecars. Never invalidate a saved page
+    // if a preview cannot be produced, and never resurrect a deleted archive.
+    synchronized boolean saveThumbnail(Entry e,byte[] jpeg){
+        if(e==null||jpeg==null||jpeg.length<4||jpeg.length>MAX_THUMB_BYTES
+            ||(jpeg[0]&255)!=255||(jpeg[1]&255)!=216||(jpeg[jpeg.length-2]&255)!=255||(jpeg[jpeg.length-1]&255)!=217)return false;
+        if(!child(e.id,".meta").isFile()||!data(e).isFile())return false;
+        File partial=child(e.id,".jpg.part"),target=thumb(e);
+        try(FileOutputStream out=new FileOutputStream(partial)){out.write(jpeg);out.getFD().sync();}
+        catch(IOException ex){partial.delete();return false;}
+        try{return partial.renameTo(target);}finally{partial.delete();}
     }
     static boolean isPdf(File file){
         if(!file.isFile()||file.length()<5||file.length()>MAX_PDF_BYTES)return false;

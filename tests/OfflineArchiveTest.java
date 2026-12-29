@@ -36,12 +36,19 @@ public class OfflineArchiveTest {
             try(InputStream in=stream(html)){h=a.saveHtml(in,"원본","https://example.org/html",789,2);}
             check(h.html&&h.pages==0&&h.missing==2&&OfflineArchive.isHtml(a.html(h)));
             check(!a.pdf(h).exists()&&Files.readString(a.html(h).toPath()).equals(html));
+            byte[] jpeg={(byte)255,(byte)216,1,2,3,(byte)255,(byte)217};
+            check(a.saveThumbnail(h,jpeg));
+            check(Arrays.equals(Files.readAllBytes(a.thumb(h).toPath()),jpeg));
+            check(!a.saveThumbnail(h,new byte[]{1,2,3,4}));
+            check(!a.saveThumbnail(h,new byte[OfflineArchive.MAX_THUMB_BYTES+1]));
+            check(new OfflineArchive(dir).thumb(h).isFile());
             OfflineArchive.Entry restored=new OfflineArchive(dir).list().get(0);
             check(restored.html&&restored.url.equals("https://example.org/html")&&restored.missing==2);
             int before=a.list().size();boolean denied=false;
             try(InputStream in=stream("not HTML")){a.saveHtml(in,"bad","https://example.org",1,0);}catch(IOException ex){denied=true;}
             check(denied&&a.list().size()==before);
-            check(a.delete(h)&&!a.html(h).exists()&&a.list().size()==1);
+            check(a.delete(h)&&!a.html(h).exists()&&!a.thumb(h).exists()&&a.list().size()==1);
+            check(!a.saveThumbnail(h,jpeg));
             check(Arrays.stream(dir.listFiles()).noneMatch(f->f.getName().endsWith(".part")));
             System.out.println(cases+" offline archive checks passed");
         }finally{for(File f:dir.listFiles())f.delete();dir.delete();}

@@ -13,6 +13,7 @@ import android.widget.*;
 import android.webkit.*;
 import java.nio.charset.StandardCharsets;
 import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoView;
 import java.io.*;
 import java.text.DateFormat;
 import java.util.*;
@@ -93,22 +94,55 @@ final class OfflinePages {
             WindowManager.LayoutParams a=w.getAttributes();a.dimAmount=PopupStyle.DIM;w.setAttributes(a);}
         resizeListing(readableLayout(0));
     }
-    void save(GeckoSession session,String title,String url,BooleanSupplier stillCurrent){
+    private static Bitmap smallPreview(Bitmap source){
+        if(source==null||source.isRecycled()||source.getWidth()<1||source.getHeight()<1)return null;
+        float scale=Math.min(1f,Math.min(320f/source.getWidth(),440f/source.getHeight()));
+        Bitmap preview=Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),true);
+        // Ignore transient blank black/white frames rather than persist them.
+        boolean hasLight=false,hasDark=false;
+        for(int y=0;y<preview.getHeight()&&!(hasLight&&hasDark);y+=2)for(int x=0;x<preview.getWidth();x+=2){
+            int c=preview.getPixel(x,y);
+            hasLight|=Color.red(c)>15||Color.green(c)>15||Color.blue(c)>15;
+            hasDark|=Color.red(c)<240||Color.green(c)<240||Color.blue(c)<240;
+            if(hasLight&&hasDark)break;
+        }
+        return hasLight&&hasDark?preview:null;
+    }
+    private void savePreview(OfflineArchive.Entry entry,Bitmap bitmap){
+        if(bitmap==null)return;
+        try{ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            if(bitmap.compress(Bitmap.CompressFormat.JPEG,82,bytes))archive.saveThumbnail(entry,bytes.toByteArray());
+        }catch(RuntimeException ignored){} // Optional thumbnail must not prevent HTML/PDF saving.
+    }
+    void save(GeckoSession session,String title,String url,GeckoView source,BooleanSupplier stillCurrent){
         if(closed||busy){toast("페이지 저장 중입니다.");return;}
         if(session==null||!session.isOpen()||!BrowserRules.webUrl(url)){toast("저장할 웹페이지를 먼저 열어 주세요.");return;}
         busy=true;int token=++generation;toast("현재 페이지 원본 HTML 저장 중…");
-        capture.request(session,url,result->{
-            if(closed||token!=generation)return;
-            if(!stillCurrent.getAsBoolean()){busy=false;toast("저장 중 페이지가 변경되었습니다. 다시 시도해 주세요.");return;}
-            try{
-                io.execute(()->{
+        final boolean[] started={false};final Bitmap[] preview={null};
+        // Take an actual Gecko page image, not a screenshot of the Android UI.
+        // If the compositor is unavailable, continue saving the HTML normally.
+        Runnable begin=()->{
+            if(closed||token!=generation||started[0])return;started[0]=true;
+            if(!stillCurrent.getAsBoolean()||!session.isOpen()){busy=false;toast("저장 중 페이지가 변경되었습니다. 다시 시도해 주세요.");return;}
+            capture.request(session,url,result->{
+                if(closed||token!=generation)return;
+                if(!stillCurrent.getAsBoolean()){busy=false;toast("저장 중 페이지가 변경되었습니다. 다시 시도해 주세요.");return;}
+                try{io.execute(()->{
                     try(InputStream in=new ByteArrayInputStream(result.html.getBytes(StandardCharsets.UTF_8))){
                         OfflineArchive.Entry e=archive.saveHtml(in,BrowserRules.articleTitle(result.title,title,url),url,System.currentTimeMillis(),result.missing);
+                        savePreview(e,preview[0]);
                         ui(()->{busy=false;toast(e.missing==0?"원본 HTML 오프라인 저장 완료":"HTML 저장 완료 · 일부 외부 리소스는 제외되었습니다.");refreshList();});
                     }catch(Exception ex){ui(()->{busy=false;toast("페이지 저장 실패: "+errorMessage(ex));});}
-                });
-            }catch(RejectedExecutionException ex){busy=false;}
-        },message->{if(!closed&&token==generation){busy=false;toast(message);}});
+                });}catch(RejectedExecutionException ex){busy=false;}
+            },message->{if(!closed&&token==generation){busy=false;toast(message);}});
+        };
+        if(source==null||source.getSession()!=session||!source.isAttachedToWindow()){begin.run();return;}
+        handler.postDelayed(begin,1000);
+        try{source.capturePixels().accept(bitmap->ui(()->{
+            if(started[0]||closed||token!=generation)return;
+            try{if(stillCurrent.getAsBoolean()&&source.getSession()==session)preview[0]=smallPreview(bitmap);}catch(RuntimeException ignored){}
+            begin.run();
+        }),error->ui(begin));}catch(RuntimeException e){begin.run();}
     }
     private static String errorMessage(Exception ex){
         String s=ex.getMessage();return s==null||s.isEmpty()?"저장본을 만들 수 없습니다.":s.length()>120?s.substring(0,120):s;
@@ -182,7 +216,7 @@ final class OfflinePages {
             LinearLayout r=row();r.setPadding(dp(10),dp(10),dp(4),dp(10));r.setMinimumHeight(dp(large?112:92));r.setBackground(PopupStyle.card(host));r.setClipToOutline(true);r.setForeground(PopupStyle.pressable(host,Color.TRANSPARENT,16));
             ImageView thumb=new ImageView(host);thumb.setBackground(rounded(PANEL,12));thumb.setClipToOutline(true);thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
             thumb.setPadding(dp(3),dp(3),dp(3),dp(3));Bitmap bitmap=BitmapFactory.decodeFile(archive.thumb(e).getAbsolutePath());
-            if(bitmap!=null)thumb.setImageBitmap(bitmap);else{thumb.setImageResource(android.R.drawable.ic_menu_view);thumb.setPadding(dp(13),dp(13),dp(13),dp(13));}
+            if(bitmap!=null){thumb.setPadding(0,0,0,0);thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);thumb.setImageBitmap(bitmap);}else{thumb.setImageResource(android.R.drawable.ic_menu_view);thumb.setPadding(dp(13),dp(13),dp(13),dp(13));}
             r.addView(thumb,new LinearLayout.LayoutParams(dp(large?72:58),dp(large?92:72)));
             LinearLayout labels=column();labels.setPadding(dp(12),0,dp(4),0);r.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
             TextView title=text(e.title,large?16:15,INK);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
@@ -225,6 +259,12 @@ final class OfflinePages {
         settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);
         web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageFinished(WebView view,String url){
+                if(reading!=d||archive.thumb(e).isFile()||!"https://offline.invalid/".equals(url))return;
+                view.postVisualStateCallback(1,new WebView.VisualStateCallback(){
+                    @Override public void onComplete(long id){view.postDelayed(()->captureReaderPreview(d,e,view),120);}
+                });
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return true;}
             @Override public boolean shouldOverrideUrlLoading(WebView view,String url){return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest req){
@@ -243,6 +283,18 @@ final class OfflinePages {
                 ui(()->{if(reading==d){status.setVisibility(View.GONE);web.loadDataWithBaseURL("https://offline.invalid/",html,"text/html","UTF-8",null);}});
             }catch(Exception ex){ui(()->{if(reading==d)status.setText("저장본을 열 수 없습니다.\n"+errorMessage(ex));});}
         });
+    }
+    // Backfill existing HTML entries using only their already saved, offline
+    // document. No network request or hidden visit to the original website.
+    private void captureReaderPreview(Dialog dialog,OfflineArchive.Entry entry,WebView web){
+        if(closed||reading!=dialog||archive.thumb(entry).isFile()||web.getWidth()<1||web.getHeight()<1)return;
+        try{
+            float scale=Math.min(1f,Math.min(320f/web.getWidth(),440f/web.getHeight()));
+            Bitmap bitmap=Bitmap.createBitmap(Math.max(1,Math.round(web.getWidth()*scale)),Math.max(1,Math.round(web.getHeight()*scale)),Bitmap.Config.ARGB_8888);
+            Canvas canvas=new Canvas(bitmap);canvas.drawColor(Color.WHITE);canvas.scale(scale,scale);web.draw(canvas);
+            Bitmap preview=smallPreview(bitmap);if(preview==null)return;
+            io.execute(()->{savePreview(entry,preview);ui(this::refreshList);});
+        }catch(RuntimeException ignored){}
     }
     private final class ReaderSession{
         final OfflineArchive.Entry entry;final ListView list;final TextView status;
@@ -308,6 +360,7 @@ final class OfflinePages {
             if(done||req.canceled||pdf==null)return;
             try(PdfRenderer.Page p=pdf.openPage(req.page)){
                 Bitmap b=renderBitmap(p,req.w,2600,2400000);
+                if(req.page==0&&!archive.thumb(entry).isFile())try{savePreview(entry,smallPreview(b));}catch(RuntimeException ignored){}
                 ui(()->{if(done||req.canceled){b.recycle();return;}cache.put(req.key,b);req.view.setImageBitmap(b);req.hint.setVisibility(View.GONE);});
             }catch(Exception|OutOfMemoryError e){ui(()->{if(!done&&!req.canceled)req.hint.setText("이 페이지를 표시할 수 없습니다.");});}
         }

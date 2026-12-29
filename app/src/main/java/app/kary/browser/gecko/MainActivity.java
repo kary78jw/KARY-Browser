@@ -1875,7 +1875,8 @@ public class MainActivity extends Activity {
       Tab t=active;
       if(t==null||t.home||!BrowserRules.webUrl(t.url)||!t.session.isOpen()){toast("저장할 웹페이지를 먼저 열어 주세요.");return;}
       if(t.pendingUrl!=null||t.progress<100){toast("페이지 로딩이 끝난 후 저장해 주세요.");return;}
-      String url=t.url;offlinePages.save(t.session,t.title,url,()->!closing&&tabs.contains(t)&&url.equals(t.url));
+      String url=t.url;GeckoSession session=t.session;
+      offlinePages.save(session,t.title,url,gecko,()->!closing&&tabs.contains(t)&&t.session==session&&url.equals(t.url));
     }
 
     private void openBlockerOptions(){WebExtension e=extensions[0];if(e==null||e.metaData==null||e.metaData.optionsPageUrl==null){toast("광고 차단 확장이 준비되지 않았습니다.");return;}if(tabs.size()>=12){toast("최대 12개 탭");return;}Tab t=createTab(true,false);t.home=false;t.url=e.metaData.optionsPageUrl;t.title="uBlock Origin";select(t);t.session.loadUri(t.url);}
