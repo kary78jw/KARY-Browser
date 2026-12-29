@@ -1,12 +1,13 @@
 {
   "versionName": "2.0.23",
   "versionCode": 24,
-  "request": "Owner-requested ARM64 build and standard release",
+  "request": "Owner explicitly approved official ARM64 release on main",
   "changes": [
     "Rounded saved-page popup, cards and thumbnails",
     "Display and locally persist actual bookmark site icons",
     "Save webpage preview thumbnails with offline HTML and backfill older entries when opened",
+    "Bookmark menu Shield K in matching 24dp gray outline style",
     "Preserve original signing certificate and update channel"
   ],
-  "attempt": 1
+  "attempt": 2
 }
