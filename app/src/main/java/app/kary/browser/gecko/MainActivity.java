@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
     private String lastTabSnapshot="";
     private static final String RESET_PENDING="browsing_data_reset_pending", BLANK_AFTER_RESET="blank_after_browsing_reset";
     private boolean clearingBrowsingData;
-    private Dialog clearingDialog;
+    private AlertDialog clearingDialog;
     private final ArrayList<GeckoSession> resetPendingSessions=new ArrayList<>();
     private LinearLayout root,top,bottom,addressField,homePage,homeQuick,homeShortcutsGrid;
     private TabletTabStrip<Tab> tabletTabStrip;
@@ -258,34 +258,41 @@ public class MainActivity extends Activity {
     private TextView button(LinearLayout r,String s,String desc,Runnable action,int width){TextView v=text(s,24,INK);v.setContentDescription(desc);r.addView(v,width==0?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(dp(width),-1));v.setOnClickListener(w->action.run());return v;}
     private LinearLayout column(){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);return c;}
     private TextView sheetText(String label,int size,int color){TextView t=text(label,size,color);t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);t.setPadding(dp(12),0,dp(12),0);return t;}
-    private TextView action(String label,boolean primary,Runnable run){TextView t=text(label,15,primary?MINT_INK:INK);t.setBackground(rounded(primary?MINT:PANEL,14));t.setOnClickListener(v->run.run());return t;}
+    private TextView action(String label,boolean primary,Runnable run){TextView t=text(label,15,primary?MINT_INK:INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setBackground(PopupStyle.pressable(this,primary?MINT:PANEL,14));t.setFocusable(true);t.setOnClickListener(v->run.run());return t;}
     private Dialog sheet(String title,LinearLayout body){return sheet(title,body,null);}
     private Dialog sheet(String title,LinearLayout body,View footer){
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-      LinearLayout outer=column();outer.setPadding(dp(12),dp(6),dp(12),dp(12));outer.setBackground(PopupStyle.background(this));outer.setClipToOutline(true);
-      LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(48),1));
-      outer.addView(header);
+      LinearLayout outer=column();outer.setPadding(dp(16),dp(10),dp(16),dp(16));outer.setBackground(PopupStyle.background(this));outer.setClipToOutline(true);
+      LinearLayout header=row();TextView headline=sheetText(title,22,INK);headline.setPadding(dp(4),0,dp(6),0);headline.setTypeface(null,Typeface.BOLD);
+      headline.setSingleLine(true);headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      header.addView(headline,new LinearLayout.LayoutParams(0,dp(54),1));
+      TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setFocusable(true);
+      close.setBackground(PopupStyle.pressable(this,0xfff0f4f4,14));header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));close.setOnClickListener(v->d.dismiss());
+      outer.addView(header,new LinearLayout.LayoutParams(-1,-2));
+      View separator=new View(this);separator.setBackgroundColor(PopupStyle.LINE);
+      LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));rule.topMargin=dp(5);rule.bottomMargin=dp(12);outer.addView(separator,rule);
       ScrollView scroll=new ScrollView(this){
         @Override protected void onMeasure(int widthSpec,int heightSpec){
-          int max=dp(windowLayout().sheetBodyHeight(footer!=null)),size=MeasureSpec.getSize(heightSpec);
+          int max=dp(Math.max(48,windowLayout().sheetBodyHeight(footer!=null)-48)),size=MeasureSpec.getSize(heightSpec);
           if(MeasureSpec.getMode(heightSpec)==MeasureSpec.UNSPECIFIED||size>max)
             heightSpec=MeasureSpec.makeMeasureSpec(max,MeasureSpec.AT_MOST);
           super.onMeasure(widthSpec,heightSpec);
         }
       };
-      scroll.setFillViewport(false);scroll.addView(body);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
-      if(footer!=null){LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(48));fp.topMargin=dp(6);outer.addView(footer,fp);}
+      scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.addView(body);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
+      if(footer!=null){LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(50));fp.topMargin=dp(12);outer.addView(footer,fp);}
       d.setContentView(outer);d.setCanceledOnTouchOutside(true);responsiveSheets.add(d);return d;
     }
     private void applySheetLayout(Dialog d,ResponsiveLayout l){
       Window w=d.getWindow();if(w==null)return;
       w.setGravity(l.expanded?Gravity.CENTER:Gravity.BOTTOM);
-      w.setLayout(l.expanded?dp(l.dialogWidth):-1,-2);
+      w.setLayout(dp(l.expanded?l.dialogWidth:Math.max(1,l.width-24)),-2);
+      WindowManager.LayoutParams attrs=w.getAttributes();attrs.y=l.expanded?0:dp(12);w.setAttributes(attrs);
       w.getDecorView().requestLayout();
     }
     private void showSheet(Dialog d){d.show();Window w=d.getWindow();if(w!=null){
       w.setBackgroundDrawableResource(android.R.color.transparent);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-      WindowManager.LayoutParams attrs=w.getAttributes();attrs.dimAmount=.30f;w.setAttributes(attrs);
+      WindowManager.LayoutParams attrs=w.getAttributes();attrs.dimAmount=PopupStyle.DIM;w.setAttributes(attrs);
       applySheetLayout(d,windowLayout());
     }}
     private TextView navButton(String kind,String desc,Runnable run){NavControl t=new NavControl(kind);t.setContentDescription(desc);t.setOnClickListener(v->run.run());bottom.addView(t,new LinearLayout.LayoutParams(0,-1,1));return t;}
@@ -1530,7 +1537,7 @@ public class MainActivity extends Activity {
         });
       });
       if(editor.getWindow()!=null)editor.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-      editor.show();
+      editor.show();PopupStyle.finishAlert(editor);
     }
     private void bookmarkActions(String url,Runnable refresh){
       JSONObject item=findBookmark(url);if(item==null)return;
@@ -1544,6 +1551,25 @@ public class MainActivity extends Activity {
           }).show();
       }).show();
     }
+    private LinearLayout popupSiteRow(LinearLayout list){
+      LinearLayout line=row();line.setMinimumHeight(dp(66));line.setPadding(dp(10),dp(6),dp(8),dp(6));
+      line.setBackground(PopupStyle.card(this));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(8);
+      list.addView(line,p);return line;
+    }
+    private LinearLayout popupSiteLabel(String title,String url){
+      LinearLayout hit=row();hit.setMinimumHeight(dp(54));hit.setFocusable(true);hit.setBackground(PopupStyle.pressable(this,Color.TRANSPARENT,12));
+      String safeTitle=title==null||title.trim().isEmpty()?BrowserRules.siteName(url,""):title.trim();
+      String mark=safeTitle.substring(0,safeTitle.offsetByCodePoints(0,1)).toUpperCase(Locale.ROOT);
+      TextView icon=text(mark,18,MINT_INK);icon.setTypeface(null,Typeface.BOLD);icon.setBackground(rounded(0xffdff5ee,12));
+      icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);hit.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));
+      LinearLayout copy=column();copy.setPadding(dp(12),dp(4),dp(4),dp(4));hit.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+      TextView label=sheetText(safeTitle,15,INK);label.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));label.setPadding(0,0,0,0);
+      label.setMaxLines(2);label.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(label,new LinearLayout.LayoutParams(-1,-2));
+      String host=Uri.parse(url).getHost();if(host!=null&&!host.isEmpty()){
+        TextView sub=sheetText(host,12,MUTED);sub.setPadding(0,dp(3),0,0);sub.setSingleLine(true);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(sub,new LinearLayout.LayoutParams(-1,-2));
+      }
+      hit.setContentDescription(safeTitle+(host==null?"":", "+host));return hit;
+    }
     private void renderBookmarks(LinearLayout list,Dialog dialog){
       list.removeAllViews();
       if(bookmarks.length()==0){list.addView(sheetText("저장된 북마크가 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));return;}
@@ -1551,12 +1577,11 @@ public class MainActivity extends Activity {
       for(int i=bookmarks.length()-1;i>=0;i--){
         JSONObject item=bookmarks.optJSONObject(i);if(item==null)continue;
         String url=item.optString("url"),name=bookmarkLabel(item);if(!BrowserRules.webUrl(url))continue;
-        LinearLayout line=row();list.addView(line,new LinearLayout.LayoutParams(-1,dp(54)));
-        TextView label=sheetText(name,15,INK);label.setMaxLines(2);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        line.addView(label,new LinearLayout.LayoutParams(0,-1,1));label.setOnClickListener(v->{dialog.dismiss();go(url);});
+        LinearLayout line=popupSiteRow(list),label=popupSiteLabel(name,url);
+        line.addView(label,new LinearLayout.LayoutParams(0,-2,1));label.setOnClickListener(v->{dialog.dismiss();go(url);});
         label.setOnLongClickListener(v->{bookmarkActions(url,refresh);return true;});
-        TextView more=text("⋮",24,MUTED);more.setContentDescription(name+" 북마크 관리");more.setFocusable(true);
-        line.addView(more,new LinearLayout.LayoutParams(dp(48),-1));more.setOnClickListener(v->bookmarkActions(url,refresh));
+        TextView more=text("⋮",24,MUTED);more.setContentDescription(name+" 북마크 관리");more.setFocusable(true);more.setBackground(PopupStyle.pressable(this,Color.TRANSPARENT,12));
+        line.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));more.setOnClickListener(v->bookmarkActions(url,refresh));
       }
 
     }
@@ -1567,7 +1592,11 @@ public class MainActivity extends Activity {
       Dialog d=sheet("방문 기록",list,clear);
       clear.setContentDescription("방문 기록 및 캐시 삭제 · 로그인 정보 유지");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
       if(history.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
-      for(int i=history.length()-1;i>=0;i--){JSONObject item=history.optJSONObject(i);if(item==null)continue;TextView label=sheetText(item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
+      for(int i=history.length()-1;i>=0;i--){
+        JSONObject item=history.optJSONObject(i);if(item==null)continue;String url=item.optString("url");if(!BrowserRules.webUrl(url))continue;
+        LinearLayout line=popupSiteRow(list),label=popupSiteLabel(item.optString("title"),url);
+        line.addView(label,new LinearLayout.LayoutParams(-1,-2));label.setOnClickListener(v->{d.dismiss();go(url);});
+      }
       showSheet(d);
     }
     private void confirmBrowsingDataReset(){
@@ -1607,7 +1636,7 @@ public class MainActivity extends Activity {
       PlaybackService.clear(this);
       clearingDialog=PopupStyle.alert(this).setTitle("탐색 데이터 삭제 중")
         .setMessage("탭 정보와 로그인 정보는 유지하고 방문 기록 및 캐시를 정리하고 있습니다.").setCancelable(false).create();
-      clearingDialog.show();
+      clearingDialog.show();PopupStyle.finishAlert(clearingDialog);
       final boolean stopped=closedSessions;
       // Only network/image caches. Do NOT clear cookies, DOM storage, HTTP auth,
       // permissions or site data: these can be required to stay signed in.
@@ -1721,9 +1750,10 @@ public class MainActivity extends Activity {
 
     private void openBlockerOptions(){WebExtension e=extensions[0];if(e==null||e.metaData==null||e.metaData.optionsPageUrl==null){toast("광고 차단 확장이 준비되지 않았습니다.");return;}if(tabs.size()>=12){toast("최대 12개 탭");return;}Tab t=createTab(true,false);t.home=false;t.url=e.metaData.optionsPageUrl;t.title="uBlock Origin";select(t);t.session.loadUri(t.url);}
     private void addHomepageSetting(LinearLayout list){
-      LinearLayout section=column();LinearLayout.LayoutParams sectionParams=new LinearLayout.LayoutParams(-1,-2);sectionParams.bottomMargin=dp(8);list.addView(section,sectionParams);
+      LinearLayout section=column();section.setPadding(dp(12),dp(6),dp(12),dp(12));section.setBackground(PopupStyle.card(this));
+      LinearLayout.LayoutParams sectionParams=new LinearLayout.LayoutParams(-1,-2);sectionParams.bottomMargin=dp(12);list.addView(section,sectionParams);
       LinearLayout heading=row();heading.setPadding(dp(4),0,dp(4),0);section.addView(heading,new LinearLayout.LayoutParams(-1,dp(36)));
-      TextView label=sheetText("홈페이지",15,INK);label.setPadding(dp(4),0,0,0);heading.addView(label,new LinearLayout.LayoutParams(0,-1,1));
+      TextView label=sheetText("홈페이지",15,INK);label.setTypeface(null,Typeface.BOLD);label.setPadding(dp(4),0,0,0);heading.addView(label,new LinearLayout.LayoutParams(0,-1,1));
       EditText url=shortcutField("홈페이지 주소",homeUrl,true);url.setImeOptions(EditorInfo.IME_ACTION_DONE);url.setSelectAllOnFocus(false);
       TextView reset=text("기본값",13,MUTED);reset.setContentDescription("네이버 기본 홈페이지 주소 입력");reset.setOnClickListener(v->{url.setText(DEFAULT_HOME_URL);url.setError(null);});heading.addView(reset,new LinearLayout.LayoutParams(dp(64),-1));
       LinearLayout field=row();section.addView(field,new LinearLayout.LayoutParams(-1,dp(52)));field.addView(url,new LinearLayout.LayoutParams(0,-1,1));
@@ -1754,10 +1784,19 @@ public class MainActivity extends Activity {
         if(manager!=null)manager.cancel();
       }
     }
+    private LinearLayout settingsGroup(LinearLayout list,String title){
+      TextView heading=sheetText(title,13,MUTED);heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(4),dp(2),0,dp(8));
+      list.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+      LinearLayout group=column();group.setBackground(PopupStyle.card(this));group.setPadding(0,dp(4),0,dp(4));
+      LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);list.addView(group,p);return group;
+    }
+    private void settingsDivider(LinearLayout group){
+      View line=new View(this);line.setBackgroundColor(PopupStyle.LINE);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(1));p.leftMargin=dp(14);p.rightMargin=dp(14);group.addView(line,p);
+    }
     private void addAndroidAutofillSetting(LinearLayout list){
       Switch sw=new Switch(this);sw.setText("안드로이드 자동 완성");sw.setTextColor(INK);sw.setTextSize(15);
-      tintSettingSwitch(sw);sw.setPadding(dp(12),dp(2),dp(12),dp(2));
-      sw.setChecked(prefs.getBoolean(ANDROID_AUTOFILL,true));list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
+      tintSettingSwitch(sw);sw.setPadding(dp(14),dp(6),dp(14),dp(6));sw.setMinHeight(dp(56));
+      sw.setChecked(prefs.getBoolean(ANDROID_AUTOFILL,true));list.addView(sw,new LinearLayout.LayoutParams(-1,-2));
       sw.setOnCheckedChangeListener((button,enabled)->{
         prefs.edit().putBoolean(ANDROID_AUTOFILL,enabled).apply();applyAndroidAutofill(enabled);
         if(enabled){
@@ -1794,15 +1833,16 @@ public class MainActivity extends Activity {
     private void settings(){
       LinearLayout list=column();Dialog d=sheet("설정",list);String[] labels={"광고 차단 (uBlock Origin)","백그라운드 재생","치지직 전용 광고 차단"};
       list.setFocusableInTouchMode(true);addHomepageSetting(list);list.requestFocus();
+      LinearLayout browsing=settingsGroup(list,"브라우징");
       Switch[] switches=new Switch[EXT_PATH.length];settingSwitches=switches;
       for(int i:new int[]{0,CHZZK_EXT,1}){
         final int n=i;Switch sw=new Switch(this);sw.setText(labels[i]);sw.setTextColor(INK);sw.setTextSize(15);
-        tintSettingSwitch(sw);sw.setPadding(dp(i==CHZZK_EXT?24:12),dp(2),dp(12),dp(2));
+        tintSettingSwitch(sw);sw.setPadding(dp(i==CHZZK_EXT?24:14),dp(6),dp(14),dp(6));sw.setMinHeight(dp(56));
         switches[i]=sw;refreshSettingSwitch(i);sw.setOnCheckedChangeListener((button,checked)->requestExtensionSetting(n,checked));
-        list.addView(sw,new LinearLayout.LayoutParams(-1,dp(52)));
+        if(browsing.getChildCount()>0)settingsDivider(browsing);browsing.addView(sw,new LinearLayout.LayoutParams(-1,-2));
       }
-      addAndroidAutofillSetting(list);
-      addSecureDnsSetting(list);
+      settingsDivider(browsing);addAndroidAutofillSetting(browsing);
+      addSecureDnsSetting(settingsGroup(list,"보안 및 연결"));
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
       showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }

@@ -132,8 +132,7 @@ final class SelfUpdate {
     private void add(LinearLayout parent,View v){parent.addView(v,new LinearLayout.LayoutParams(-1,-2));}
     private Button btn(String s,boolean primary){
         Button b=new Button(host);b.setText(s);b.setTextSize(14);b.setAllCaps(false);
-        b.setTextColor(primary?DARK_MINT:INK);GradientDrawable g=new GradientDrawable();
-        g.setColor(primary?MINT:0xffeef3f4);g.setCornerRadius(dp(12));b.setBackground(g);
+        b.setTextColor(primary?DARK_MINT:INK);b.setBackground(PopupStyle.pressable(host,primary?MINT:0xffeef3f4,14));
         b.setMinimumHeight(dp(46));b.setPadding(dp(12),dp(8),dp(12),dp(8));return b;
     }
     private void addButton(LinearLayout p,Button b){
@@ -144,9 +143,9 @@ final class SelfUpdate {
         LinearLayout body=new LinearLayout(host);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(4),dp(16),dp(12));
         body.setFocusableInTouchMode(true);
         TextView installed=label("KARY Browser "+currentName+" ("+currentCode+")",17,INK);
-        installed.setTypeface(null,Typeface.BOLD);add(body,installed);
-        add(body,label(componentSummary(),13,SECONDARY));
-        add(body,label("독립 개발 앱",12,SECONDARY));
+        installed.setTypeface(null,Typeface.BOLD);
+        LinearLayout info=new LinearLayout(host);info.setOrientation(LinearLayout.VERTICAL);info.setPadding(dp(14),dp(12),dp(14),dp(12));info.setBackground(PopupStyle.card(host));
+        add(info,installed);add(info,label(componentSummary(),13,SECONDARY));add(info,label("독립 개발 앱",12,SECONDARY));add(body,info);
 
         checkButton=btn("업데이트 확인",true);addButton(body,checkButton);checkButton.setOnClickListener(v->check(false));
         statusView=label("",14,INK);add(body,statusView);
@@ -182,7 +181,7 @@ final class SelfUpdate {
         dialog=PopupStyle.alert(host).setTitle("앱 정보").setView(scroll).create();
         dialog.setCanceledOnTouchOutside(true);
         dialog.setOnDismissListener(x->{dialog=null;feedInput=null;statusView=null;});
-        body.requestFocus();dialog.show();dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        body.requestFocus();dialog.show();PopupStyle.finishAlert(dialog);dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         android.content.res.Configuration config=host.getResources().getConfiguration();
         resizeDialog(new ResponsiveLayout(config.screenWidthDp,config.screenHeightDp));
         render();
