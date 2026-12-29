@@ -2,7 +2,7 @@
 const {JSDOM}=require('jsdom');
 const assert=require('node:assert/strict'),fs=require('node:fs');
 (async()=>{
- const dom=new JSDOM('<!DOCTYPE html><html><head><title>원본</title><link rel="stylesheet" href="/theme.css"><script>window.harmful=true</script></head><body><h1 class="sample">원본 페이지</h1><img src="/photo.png"><input type="password" value="do-not-copy"><input value="view"><form action="/upload"><button onclick="alert(1)">Go</button></form><a href="https://other.test/">Link</a></body></html>',{url:'https://snapshot.test/',runScripts:'outside-only'});
+ const dom=new JSDOM('<!DOCTYPE html><html><head><title>원본</title><link rel="stylesheet" href="/theme.css"><script>window.harmful=true</script></head><body><h1 class="sample">원본 페이지</h1><img src="/photo.png"><input type="password" value="do-not-copy"><input value="private-input"><textarea>private-textarea</textarea><select><option value="private-option" selected>private-selection</option></select><div contenteditable="true">private-editable</div><input type="checkbox" checked><form action="/upload"><button onclick="alert(1)">Go</button></form><a href="https://other.test/">Link</a></body></html>',{url:'https://snapshot.test/',runScripts:'outside-only'});
  const w=dom.window,output=[];let capture;
  w.Blob.prototype.text=function(){return new Promise((ok,fail)=>{const r=new w.FileReader();r.onload=()=>ok(r.result);r.onerror=fail;r.readAsText(this);});};
  w.fetch=async url=>{
@@ -16,7 +16,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  const end=output.at(-1);assert.equal(end.type,'done');assert.equal(end.missing,0);assert.equal(end.title,'원본 페이지');
  const html=output.filter(x=>x.type==='chunk').sort((a,b)=>a.index-b.index).map(x=>x.data).join('');
  assert(html.includes('원본 페이지'));assert(html.includes('data:image/png;base64,'));assert(html.includes('rgb(20,40,60)'));
- assert(html.includes('Content-Security-Policy'));assert(!html.includes('do-not-copy'));assert(!/<script\b/i.test(html));assert(!/onclick=|action=|https:\/\/other.test/i.test(html));
+ assert(html.includes('Content-Security-Policy'));assert(!html.includes('do-not-copy'));assert(!/private-(input|textarea|option|selection|editable)|checked=""/.test(html));assert(!/<script\b/i.test(html));assert(!/onclick=|action=|https:\/\/other.test/i.test(html));
  const saved=new JSDOM(html,{url:'https://offline.invalid/'});
  assert.equal(saved.window.document.querySelector('h1').textContent,'원본 페이지');
  assert.equal(saved.window.getComputedStyle(saved.window.document.querySelector('h1')).color,'rgb(20, 40, 60)');

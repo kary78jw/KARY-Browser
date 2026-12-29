@@ -237,9 +237,9 @@ final class OfflinePages {
         if(closed||busy){toast("페이지 저장 중입니다.");return;}
         if(session==null||!session.isOpen()||!BrowserRules.webUrl(url)){toast("저장할 웹페이지를 먼저 열어 주세요.");return;}
         busy=true;int token=++generation;toast("현재 페이지 원본 HTML 저장 중…");
-        final boolean[] started={false};final Bitmap[] preview={null};
-        // Take an actual Gecko page image, not a screenshot of the Android UI.
-        // If the compositor is unavailable, continue saving the HTML normally.
+        final boolean[] started={false};
+        // Never store a screenshot of the live page: it may contain autofilled fields.
+        // The offline viewer generates its thumbnail from the sanitized archive.
         Runnable begin=()->{
             if(closed||token!=generation||started[0])return;started[0]=true;
             if(!stillCurrent.getAsBoolean()||!session.isOpen()){busy=false;toast("저장 중 페이지가 변경되었습니다. 다시 시도해 주세요.");return;}
@@ -249,19 +249,12 @@ final class OfflinePages {
                 try{io.execute(()->{
                     try(InputStream in=new ByteArrayInputStream(result.html.getBytes(StandardCharsets.UTF_8))){
                         OfflineArchive.Entry e=archive.saveHtml(in,BrowserRules.articleTitle(result.title,title,url),url,System.currentTimeMillis(),result.missing);
-                        savePreview(e,preview[0]);
                         ui(()->{busy=false;toast(e.missing==0?"원본 HTML 오프라인 저장 완료":"HTML 저장 완료 · 일부 외부 리소스는 제외되었습니다.");refreshList();});
                     }catch(Exception ex){ui(()->{busy=false;toast("페이지 저장 실패: "+errorMessage(ex));});}
                 });}catch(RejectedExecutionException ex){busy=false;}
             },message->{if(!closed&&token==generation){busy=false;toast(message);}});
         };
-        if(source==null||source.getSession()!=session||!source.isAttachedToWindow()){begin.run();return;}
-        handler.postDelayed(begin,1000);
-        try{source.capturePixels().accept(bitmap->ui(()->{
-            if(started[0]||closed||token!=generation)return;
-            try{if(stillCurrent.getAsBoolean()&&source.getSession()==session)preview[0]=smallPreview(bitmap);}catch(RuntimeException ignored){}
-            begin.run();
-        }),error->ui(begin));}catch(RuntimeException e){begin.run();}
+        begin.run();
     }
     private static String errorMessage(Exception ex){
         String s=ex.getMessage();return s==null||s.isEmpty()?"저장본을 만들 수 없습니다.":s.length()>120?s.substring(0,120):s;

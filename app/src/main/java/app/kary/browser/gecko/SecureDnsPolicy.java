@@ -14,7 +14,9 @@ final class SecureDnsPolicy {
         Provider other(){return this==CLOUDFLARE?GOOGLE:CLOUDFLARE;}
         static Provider parse(String value){return "GOOGLE".equals(value)?GOOGLE:CLOUDFLARE;}
     }
-    boolean enabled,automatic;
+    enum Mode { DISABLED, FALLBACK, STRICT }
+    boolean enabled,automatic,strict;
+    Mode mode(){return !enabled?Mode.DISABLED:strict?Mode.STRICT:Mode.FALLBACK;}
     Provider preferred,active;
     long revision;
     SecureDnsPolicy(boolean enabled,boolean automatic,Provider preferred){

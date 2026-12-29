@@ -8,6 +8,8 @@ final class SecureDnsPolicyTest {
     public static void main(String[] args){
         SecureDnsPolicy p=new SecureDnsPolicy(true,true,CLOUDFLARE);
         check(p.enabled&&p.automatic&&p.active==CLOUDFLARE);
+        check(p.mode()==SecureDnsPolicy.Mode.FALLBACK);p.strict=true;check(p.mode()==SecureDnsPolicy.Mode.STRICT);
+        p.configure(false,true,CLOUDFLARE);check(p.mode()==SecureDnsPolicy.Mode.DISABLED);p.configure(true,true,CLOUDFLARE);check(p.mode()==SecureDnsPolicy.Mode.STRICT);
         check(p.retryProvider(CLOUDFLARE)==GOOGLE);
         p.active=GOOGLE;check(p.retryProvider(CLOUDFLARE)==GOOGLE);
         check(p.retryProvider(GOOGLE)==CLOUDFLARE);

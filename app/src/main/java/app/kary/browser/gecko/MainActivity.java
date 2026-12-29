@@ -48,6 +48,10 @@ public class MainActivity extends Activity {
     private final Runnable tabDragScrollTick=this::scrollTabDrag;
     private SharedPreferences prefs;
     private SecureDnsPolicy dnsPolicy;
+    private SitePermissions sitePermissions;
+    private BrowserFiles browserFiles;
+    private TextView securityIndicator;
+    private boolean fullReset;
     private SelfUpdate updater;
     private OfflinePages offlinePages;
     private final OfflineCapture offlineCapture=new OfflineCapture();
@@ -93,7 +97,12 @@ public class MainActivity extends Activity {
     private final HashMap<String,BookmarkIconView> bookmarkIconViews=new HashMap<>();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private class Tab {
-      GeckoSession session=new GeckoSession();
+      final boolean privateMode;
+      boolean secure;
+      String secureOrigin="";
+      long navigationGeneration;
+      GeckoSession session;
+      Tab(boolean privateMode){this.privateMode=privateMode;session=new GeckoSession(new GeckoSessionSettings.Builder().usePrivateMode(privateMode).build());}
       final SecureDnsPolicy.Attempt dnsAttempt=new SecureDnsPolicy.Attempt();
       final TabSessionBinding.EngineRecovery recovery=new TabSessionBinding.EngineRecovery();
       final TabSessionBinding.RestoreWatchdog restoreWatchdog=new TabSessionBinding.RestoreWatchdog();
@@ -112,12 +121,15 @@ public class MainActivity extends Activity {
       history=read("history");bookmarks=read("bookmarks");shortcuts=read("home_shortcuts");String configured=shortcutUrl(prefs.getString("home_url",DEFAULT_HOME_URL));homeUrl=configured.isEmpty()?DEFAULT_HOME_URL:configured;
       dnsPolicy=new SecureDnsPolicy(prefs.getBoolean("secure_dns",true),prefs.getBoolean("dns_auto_retry",true),
         SecureDnsPolicy.Provider.parse(prefs.getString("dns_provider","CLOUDFLARE")));
+      dnsPolicy.strict=prefs.getBoolean("dns_strict",false);
       if(runtime==null){
         GeckoRuntimeSettings initial=(GeckoRuntimeSettings)new GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false)
           .trustedRecursiveResolverMode(dnsMode()).trustedRecursiveResolverUri(dnsPolicy.active.endpoint).build();
         initial.setDohAutoselectEnabled(false);
+        initial.setAllowInsecureConnections(httpsMode());
         runtime=GeckoRuntime.create(getApplicationContext(),initial);
-      }else applyDnsRuntime();
+      }else {applyDnsRuntime();runtime.getSettings().setAllowInsecureConnections(httpsMode());}
+      sitePermissions=new SitePermissions(this,runtime);browserFiles=new BrowserFiles(this);
       boolean resumeReset=prefs.getBoolean(RESET_PENDING,false);
       buildUI();if(!resumeReset)restoreTabs();setupExtensions();setupOfflineCapture();updater=new SelfUpdate(this);offlinePages=new OfflinePages(this,this::openSavedOnline,offlineCapture);
       if(resumeReset){clearBrowsingData();return;}
@@ -424,7 +436,7 @@ public class MainActivity extends Activity {
       });
       bars(false);
       tabletTabStrip=new TabletTabStrip<>(this,new TabletTabStrip.Adapter<Tab>(){
-        @Override public String title(Tab t){return t.home?"새 탭":BrowserRules.siteName(t.url,t.title);}
+        @Override public String title(Tab t){return (t.privateMode?"시크릿 · ":"")+(t.home?"새 탭":BrowserRules.siteName(t.url,t.title));}
         @Override public Bitmap icon(Tab t){return !t.home&&SiteIconPolicy.sameOrigin(t.siteIconPage,t.url)?t.siteIcon:null;}
         @Override public void select(Tab t){selectUserTab(t);}
         @Override public void close(Tab t){if(liveTab(t))closeTab(t);}
@@ -451,6 +463,8 @@ public class MainActivity extends Activity {
       // A tap also covers an already-focused editor after the user dismisses the IME.
       // Leave native EditText touch/selection, long press and accessibility behavior intact.
       address.setOnClickListener(v->openAddressKeyboard());presentAddress(false);
+      securityIndicator=text("!",14,MUTED);securityIndicator.setVisibility(View.GONE);securityIndicator.setOnClickListener(v->showConnectionInfo());
+      field.addView(securityIndicator,new LinearLayout.LayoutParams(dp(35),-1));
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
       field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
@@ -460,7 +474,7 @@ public class MainActivity extends Activity {
       shield.setOnLongClickListener(v->{hideKey();items(true);return true;});
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));topChrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
       content=new FrameLayout(this);content.setBackgroundColor(BG);chromeArea.addView(content,0,new FrameLayout.LayoutParams(-1,-1));
-      gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
+      gecko=new PullRefreshView();applyAndroidAutofill((active==null||!active.privateMode)&&prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
       pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
       bottomChromeSlot=new FrameLayout(this);bottomChromeSlot.setClipChildren(true);bottomChromeSlot.setClipToPadding(true);
       // Avoid a moving elevation shadow over the live Gecko surface. A static
@@ -542,7 +556,7 @@ public class MainActivity extends Activity {
               Bitmap decoded=BitmapFactory.decodeByteArray(raw,0,raw.length);
               if(decoded==null||decoded.getWidth()>SiteIconPolicy.MAX_SIDE||decoded.getHeight()>SiteIconPolicy.MAX_SIDE)return;
               t.siteIcon=decoded;t.siteIconPage=page;t.siteIconPng=png;refreshTabletTabs();
-              rememberBookmarkIcon(page,png,decoded);
+              if(!t.privateMode)rememberBookmarkIcon(page,png,decoded);
             }catch(RuntimeException ignored){}
           });
           return GeckoResult.fromValue(true);
@@ -551,7 +565,7 @@ public class MainActivity extends Activity {
     }
     private void bindExtension(WebExtension e){
       e.setTabDelegate(new WebExtension.TabDelegate(){
-        @Override public GeckoResult<GeckoSession> onNewTab(WebExtension ext,WebExtension.CreateTabDetails details){if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false)||tabs.size()>=12)return null;Tab t=createTab(false,false);t.home=false;if(details.url!=null)t.url=details.url;if(!Boolean.FALSE.equals(details.active))handler.post(()->select(t));return GeckoResult.fromValue(t.session);}
+        @Override public GeckoResult<GeckoSession> onNewTab(WebExtension ext,WebExtension.CreateTabDetails details){if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false)||tabs.size()>=12)return null;Tab t=createTab(false,false,active!=null&&active.privateMode);t.home=false;if(details.url!=null)t.url=details.url;if(!Boolean.FALSE.equals(details.active))handler.post(()->select(t));return GeckoResult.fromValue(t.session);}
       });
       for(Tab t:tabs)bindTabExtension(t,e);
     }
@@ -647,13 +661,16 @@ public class MainActivity extends Activity {
         recoverLostTab(active,false);
       }
     }
-    private Tab createTab(boolean open,boolean select){
-      Tab t=new Tab();tabs.add(t);
+    private Tab createTab(boolean open,boolean select){return createTab(open,select,false);}
+    private Tab createTab(boolean open,boolean select,boolean privateMode){
+      Tab t=new Tab(privateMode);tabs.add(t);
+      sitePermissions.bind(t.session,()->liveTab(t)&&active==t&&!t.home&&!t.deferred&&t.secure&&foreground,()->t.url,()->t.navigationGeneration,privateMode);
+      browserFiles.bind(t.session,()->liveTab(t)&&active==t&&!t.home&&!t.deferred,()->t.url,()->t.navigationGeneration);
       t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
         @Override public void onLocationChange(GeckoSession s,String url,List<GeckoSession.PermissionDelegate.ContentPermission> p,Boolean gesture){
           if(!liveTab(t)||t.recovery.lost()||url==null||!BrowserRules.engineUrl(url)||ignoreInitialBlank(t,url))return;
           if(BrowserRules.webUrl(url))finishRecoveryNavigation(t);
-          if(!url.equals(t.url)){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}
+          if(!url.equals(t.url)){t.secure=!t.secureOrigin.isEmpty()&&t.secureOrigin.equals(PrivacyRules.origin(url));t.navigationGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}
           t.url=url;if(!t.home){t.title=url;sync();persistTabs();}
         }
         @Override public void onCanGoBack(GeckoSession s,boolean value){if(!liveTab(t)||t.recovery.lost())return;t.back=value;sync();}
@@ -708,7 +725,7 @@ public class MainActivity extends Activity {
         @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){
           if(BrowserRules.externalLink(url)){requestAppLink(t,s,url,false,null);return null;}
           if(!liveTab(t)||tabs.size()>=12||!BrowserRules.webUrl(url))return null;
-          Tab child=createTab(false,false);child.home=false;child.url=url;
+          Tab child=createTab(false,false,t.privateMode);child.home=false;child.url=url;
           if(appLinkForeground(t,s))t.appLinkGesture.transferTo(child.appLinkGesture,url,SystemClock.uptimeMillis());
           handler.post(()->{if(liveTab(child))select(child);});return GeckoResult.fromValue(child.session);
         }
@@ -716,6 +733,7 @@ public class MainActivity extends Activity {
       t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
         @Override public void onTitleChange(GeckoSession s,String value){if(liveTab(t)&&!t.recovery.lost()&&!t.waitingRecoveryPage&&value!=null&&!value.isEmpty()){t.title=value;persistTabs();}}
         @Override public void onFullScreen(GeckoSession s,boolean full){if(liveTab(t)&&t==active)setFull(full);}
+        @Override public void onExternalResponse(GeckoSession s,WebResponse response){browserFiles.download(response,()->liveTab(t)&&active==t&&foreground);}
         @Override public void onCrash(GeckoSession s){onTabEngineLost(t,s);}
         @Override public void onKill(GeckoSession s){onTabEngineLost(t,s);}
       });
@@ -732,14 +750,15 @@ public class MainActivity extends Activity {
         @Override public void onPageStart(GeckoSession s,String u){
           if(!liveTab(t)||t.recovery.lost()||(u!=null&&!BrowserRules.engineUrl(u))||ignoreInitialBlank(t,u))return;
           if(BrowserRules.webUrl(u))finishRecoveryNavigation(t);
-          t.wasOpened=true;t.scrollY=0;
+          t.wasOpened=true;t.scrollY=0;t.secure=false;t.secureOrigin="";t.navigationGeneration++;
           if(t==active){displayGeneration++;gecko.cancelPull();resetScrollChrome();}
           t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();
         }
+        @Override public void onSecurityChange(GeckoSession s,GeckoSession.ProgressDelegate.SecurityInformation info){if(liveTab(t)){t.secureOrigin=info.isSecure&&!info.isException&&info.mixedModeActive!=GeckoSession.ProgressDelegate.SecurityInformation.CONTENT_LOADED&&info.mixedModePassive!=GeckoSession.ProgressDelegate.SecurityInformation.CONTENT_LOADED?PrivacyRules.origin(info.origin):"";t.secure=t.secureOrigin.startsWith("https://")&&t.secureOrigin.equals(PrivacyRules.origin(t.url));sync();}}
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t)||t.recovery.lost()||t.waitingRecoveryPage)return;t.progress=p;sync();}
         @Override public void onPageStop(GeckoSession s,boolean success){
           if(!liveTab(t)||t.recovery.lost()||t.waitingRecoveryPage||t.pendingUrl!=null)return;
-          t.progress=100;gecko.stopPullLoading(t);if(success)t.dnsAttempt.complete();
+          if(!success){t.secure=false;t.secureOrigin="";}t.progress=100;gecko.stopPullLoading(t);if(success)t.dnsAttempt.complete();
           if(success&&!t.home&&BrowserRules.webUrl(t.url)){
             record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);
           }
@@ -946,7 +965,8 @@ public class MainActivity extends Activity {
         showEngineRecoveryPanel(t);sync();persistTabs();
       },12000);
     }
-    private int dnsMode(){return dnsPolicy.enabled?GeckoRuntimeSettings.TRR_MODE_FIRST:GeckoRuntimeSettings.TRR_MODE_DISABLED;}
+    private int dnsMode(){switch(dnsPolicy.mode()){case STRICT:return GeckoRuntimeSettings.TRR_MODE_ONLY;case FALLBACK:return GeckoRuntimeSettings.TRR_MODE_FIRST;default:return GeckoRuntimeSettings.TRR_MODE_DISABLED;}}
+    private int httpsMode(){return prefs.getBoolean("https_only",false)?GeckoRuntimeSettings.HTTPS_ONLY:GeckoRuntimeSettings.ALLOW_ALL;}
     private void applyDnsRuntime(){
       runtime.getSettings().setDohAutoselectEnabled(false)
         .setTrustedRecursiveResolverUri(dnsPolicy.active.endpoint).setTrustedRecursiveResolverMode(dnsMode());
@@ -1021,7 +1041,7 @@ public class MainActivity extends Activity {
       if(check>=4){t.dnsAttempt.cancel(ticket);if(t==active)toast("보안 DNS 전환을 확인하지 못했습니다.");return;}
       handler.postDelayed(()->waitForDnsPreference(t,ticket,revision,url,alternate,check+1),350);
     }
-    private String mediaLabel(Tab t){return t.mediaTitle==null||t.mediaTitle.isEmpty()?t.title:t.mediaTitle;}
+    private String mediaLabel(Tab t){if(t.privateMode)return "시크릿 탭";return t.mediaTitle==null||t.mediaTitle.isEmpty()?t.title:t.mediaTitle;}
     private void applyDesktopMode(Tab t){
       GeckoSessionSettings s=t.session.getSettings();
       s.setUserAgentMode(t.desktop?GeckoSessionSettings.USER_AGENT_MODE_DESKTOP:GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
@@ -1217,7 +1237,7 @@ public class MainActivity extends Activity {
           },session->{
             PullRefreshView fresh=new PullRefreshView();gecko=fresh;
             fresh.setVisibility(View.INVISIBLE);
-            applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));
+            applyAndroidAutofill((active==null||!active.privateMode)&&prefs.getBoolean(ANDROID_AUTOFILL,true));
             try{
               if(session!=null){fresh.setSession(session);fresh.applyChromeClipping(chromeMaxHeight,chromeBottomClip);fresh.setVisibility(View.VISIBLE);}
             }finally{
@@ -1259,11 +1279,12 @@ public class MainActivity extends Activity {
       if(!liveTab(t))return;
       gecko.resetPullVisual();displayGeneration++;hideKey();Tab previous=active;
       if(previous!=null&&previous!=t){
+        sitePermissions.cancelPending();
         previous.restoreWatchdog.disarm();previous.appLinkGesture.clear();captureTabPreview(previous);
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
         if(previous.session.isOpen())runtime.getWebExtensionController().setTabActive(previous.session,false);
       }
-      active=t;resetScrollChrome();boolean attached=true;
+      active=t;if(t.privateMode)getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);address.setImeOptions(EditorInfo.IME_ACTION_GO|(t.privateMode?EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING:0));if(previous==null||previous.privateMode!=t.privateMode)applyAndroidAutofill(!t.privateMode&&prefs.getBoolean(ANDROID_AUTOFILL,true));resetScrollChrome();boolean attached=true;
       // A non-selected content process can be closed while its tab is hidden.
       if(!t.home&&!t.deferred&&t.wasOpened&&!t.session.isOpen()&&!t.recovery.lost())onTabEngineLost(t,t.session);
       if(t.home||t.deferred||t.recovery.lost()){
@@ -1463,7 +1484,7 @@ public class MainActivity extends Activity {
       handler.post(()->{
         if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;
         if(tabs.size()>=12){toast("최대 12개 탭입니다.");return;}
-        Tab t=createTab(true,false);
+        Tab t=createTab(true,false,active!=null&&active.privateMode);
         t.home=false;t.url=url;t.title=url;t.progress=1;
         select(t);go(url);
       });
@@ -1478,7 +1499,7 @@ public class MainActivity extends Activity {
       finishRecoveryNavigation(t);t.verifyAfterLoad=false;
       if(t.deferred){t.deferred=false;t.home=false;t.url=url;t.title=BrowserRules.siteName(url,t.title);t.pendingUrl=url;t.progress=1;if(!t.session.isOpen())t.session.open(runtime);select(t);}
       if(extensionsBusyFor(url)||captureBusy){t.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}
-      hideKey();t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;t.dnsAttempt.begin(url,dnsPolicy.active,true);select(t);t.session.loadUri(url);sync();persistTabs();}
+      hideKey();t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.secure=false;t.secureOrigin="";t.navigationGeneration++;t.url=url;t.title=url;t.progress=1;t.dnsAttempt.begin(url,dnsPolicy.active,true);select(t);t.session.loadUri(url);sync();persistTabs();}
     private boolean isHomePage(Tab t){
       if(t==null||t.home)return true;
       try{Uri u=Uri.parse(t.url),h=Uri.parse(homeUrl);String actual=u.getHost(),expected=h.getHost();
@@ -1493,6 +1514,14 @@ public class MainActivity extends Activity {
     private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;resetScrollChrome();if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
     private void presentAddress(boolean editing){
       if(address==null)return;
+      if(securityIndicator!=null){
+        boolean web=active!=null&&!active.home&&BrowserRules.webUrl(active.url);
+        boolean priv=active!=null&&active.privateMode;
+        securityIndicator.setVisibility(!editing&&(web||priv)?View.VISIBLE:View.GONE);
+        securityIndicator.setText(priv?(web?(active.secure?"◉✓":"◉!"):"◉"):web&&active.secure?"✓":"!");
+        securityIndicator.setTextColor(priv?0xff725b9b:web&&active.secure?MINT_INK:0xffa35b25);
+        securityIndicator.setContentDescription((priv?"시크릿 탭 · ":"")+(web&&active.secure?"보안 연결":"연결 정보"));
+      }
       String url=active==null||active.home?"":active.url;
       address.setGravity(editing?Gravity.START|Gravity.CENTER_VERTICAL:Gravity.CENTER);
       address.setHorizontallyScrolling(editing);
@@ -1585,7 +1614,7 @@ public class MainActivity extends Activity {
           card.setPadding(dp(4),dp(3),dp(4),dp(4));card.setClipToOutline(true);
           rr.addView(card,tabCardParams(l));
           LinearLayout titleBar=row();titleBar.setPadding(dp(4),0,0,0);card.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(43)));
-          String name=t.home?"새 탭":BrowserRules.siteName(t.url,t.title);TextView title=sheetText(name,l.expanded?15:14,t==active?MINT_INK:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
+          String name=(t.privateMode?"시크릿 · ":"")+(t.home?"새 탭":BrowserRules.siteName(t.url,t.title));TextView title=sheetText(name,l.expanded?15:14,t==active?MINT_INK:INK);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(4),0,0,0);titleBar.addView(title,new LinearLayout.LayoutParams(0,-1,1));
           TextView close=text("×",24,t==active?MINT_INK:MUTED);close.setContentDescription("탭 닫기 "+name);titleBar.addView(close,new LinearLayout.LayoutParams(dp(36),-1));close.setOnClickListener(v->{closeTab(t);renderTabGrid();});
           ImageView preview=new ImageView(this);preview.setBackground(rounded(BG,16));preview.setClipToOutline(true);preview.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
           if(t.home){preview.setImageResource(R.drawable.ic_launcher);preview.setPadding(dp(35),dp(28),dp(35),dp(28));}
@@ -1699,6 +1728,7 @@ public class MainActivity extends Activity {
     private void saveTabSnapshot(SharedPreferences.Editor edit,boolean forReset)throws JSONException{
       JSONArray saved=new JSONArray();int selected=0;
       for(Tab t:tabs){
+        if(t.privateMode)continue;
         String url=t.pendingUrl!=null?t.pendingUrl:t.url;
         // Internal extension pages are not web tabs; retain their slot as a blank tab during a reset.
         boolean home=t.home||!BrowserRules.webUrl(url);
@@ -1708,7 +1738,7 @@ public class MainActivity extends Activity {
       }
       String snapshot=saved.toString();lastTabSnapshot=selected+":"+snapshot;
       edit.putString("open_tabs",snapshot).putInt("open_tab_index",selected);
-      if(saved.length()>0&&!forReset)edit.remove(BLANK_AFTER_RESET);
+      if(saved.length()>0&&!forReset)edit.remove(BLANK_AFTER_RESET);else if(saved.length()==0)edit.putBoolean(BLANK_AFTER_RESET,true);
     }
     private void persistTabs(){
       refreshTabletTabs();
@@ -1716,7 +1746,7 @@ public class MainActivity extends Activity {
       try{String previous=lastTabSnapshot;SharedPreferences.Editor edit=prefs.edit();saveTabSnapshot(edit,false);if(!lastTabSnapshot.equals(previous))edit.apply();}catch(JSONException ignored){}
     }
     private JSONArray read(String key){try{return new JSONArray(prefs.getString(key,"[]"));}catch(Exception e){return new JSONArray();}}
-    private void record(JSONArray a,String key,Tab t){if(!liveTab(t)||prefs.getBoolean(RESET_PENDING,false)||!BrowserRules.webUrl(t.url))return;try{for(int i=a.length()-1;i>=0;i--)if(t.url.equals(a.getJSONObject(i).optString("url")))a.remove(i);JSONObject j=new JSONObject();j.put("url",t.url);j.put("title",t.title);a.put(j);while(a.length()>200)a.remove(0);prefs.edit().putString(key,a.toString()).apply();}catch(Exception ignored){}}
+    private void record(JSONArray a,String key,Tab t){if(t.privateMode||!liveTab(t)||prefs.getBoolean(RESET_PENDING,false)||!BrowserRules.webUrl(t.url))return;try{for(int i=a.length()-1;i>=0;i--)if(t.url.equals(a.getJSONObject(i).optString("url")))a.remove(i);JSONObject j=new JSONObject();j.put("url",t.url);j.put("title",t.title);a.put(j);while(a.length()>200)a.remove(0);prefs.edit().putString(key,a.toString()).apply();}catch(Exception ignored){}}
     private boolean bookmarked(String url){
       if(bookmarks==null||!BrowserRules.webUrl(url))return false;
       for(int i=0;i<bookmarks.length();i++){JSONObject item=bookmarks.optJSONObject(i);if(item!=null&&url.equals(item.optString("url")))return true;}
@@ -1729,6 +1759,7 @@ public class MainActivity extends Activity {
       shield.setContentDescription(saved?"북마크 해제":canSave?"북마크 추가":"북마크 목록");shield.invalidate();
     }
     private void toggleBookmark(){
+      if(active!=null&&active.privateMode){toast("시크릿 탭에서는 북마크를 변경하지 않습니다.");return;}
       if(active==null||active.home||!BrowserRules.webUrl(active.url)){hideKey();items(true);return;}
       if(bookmarked(active.url)){
         for(int i=bookmarks.length()-1;i>=0;i--){JSONObject item=bookmarks.optJSONObject(i);if(item!=null&&active.url.equals(item.optString("url")))bookmarks.remove(i);}
@@ -1949,14 +1980,20 @@ public class MainActivity extends Activity {
         .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->clearBrowsingData()).show();
     }
     // Persist the reset marker first, so interrupted deletion never restores old tabs on launch.
+    private void confirmFullReset(){
+      PopupStyle.alert(this).setTitle("전체 개인정보 삭제").setMessage("방문 기록, 모든 열린 탭, 로그인 쿠키, 사이트 저장소, 캐시 및 사이트 권한을 삭제합니다. 다시 로그인해야 합니다. 북마크, 저장한 페이지, 사용자가 저장한 다운로드 파일은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("전체 삭제",(d,w)->{fullReset=true;clearBrowsingData();}).show();
+    }
     private void clearBrowsingData(){
       if(closing||clearingBrowsingData)return;
+      fullReset=fullReset||prefs.getBoolean("reset_full",false);
       clearingBrowsingData=true;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
       SharedPreferences.Editor reset=prefs.edit().putBoolean(RESET_PENDING,true).putBoolean(BLANK_AFTER_RESET,true).remove("history");
-      try{if(!tabs.isEmpty())saveTabSnapshot(reset,true);}catch(JSONException e){clearingBrowsingData=false;showResetFailure();return;}
+      reset.putBoolean("reset_full",fullReset);
+      if(fullReset)reset.remove("open_tabs").remove("open_tab_index");
+      try{if(!fullReset&&!tabs.isEmpty())saveTabSnapshot(reset,true);}catch(JSONException e){clearingBrowsingData=false;showResetFailure();return;}
       boolean committed=reset.commit();
       if(!committed){clearingBrowsingData=false;showResetFailure();return;}
-      history=new JSONArray();lastTabSnapshot="";
+      history=new JSONArray();lastTabSnapshot="";browserFiles.cancelPending();sitePermissions.cancelPending();if(fullReset)sitePermissions.clearMediaDecisions();
       setIntent(new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN));
       hideKey();if(tabsDialog!=null)tabsDialog.dismiss();tabPreviewViews.clear();
       if(fullscreen)setFull(false);
@@ -1979,27 +2016,31 @@ public class MainActivity extends Activity {
       }
       PlaybackService.clear(this);
       clearingDialog=PopupStyle.alert(this).setTitle("탐색 데이터 삭제 중")
-        .setMessage("탭 정보와 로그인 정보는 유지하고 방문 기록 및 캐시를 정리하고 있습니다.").setCancelable(false).create();
+        .setMessage(fullReset?"로그인 및 사이트 데이터를 포함한 개인정보를 정리하고 있습니다.":"탭 정보와 로그인 정보는 유지하고 방문 기록 및 캐시를 정리하고 있습니다.").setCancelable(false).create();
       clearingDialog.show();PopupStyle.finishAlert(clearingDialog);
       final boolean stopped=closedSessions;
       // Only network/image caches. Do NOT clear cookies, DOM storage, HTTP auth,
       // permissions or site data: these can be required to stay signed in.
       // No old session may record or navigate while this operation is running.
-      try{runtime.getStorageController().clearData(StorageController.ClearFlags.ALL_CACHES).accept(
+      try{runtime.getStorageController().clearData(fullReset?StorageController.ClearFlags.ALL:StorageController.ClearFlags.ALL_CACHES).accept(
         value->runOnUiThread(()->clearViewerStorage(stopped)),
         error->runOnUiThread(()->clearViewerStorage(false)));
       }catch(RuntimeException e){clearViewerStorage(false);}
     }
     private void clearViewerStorage(boolean engineOk){
       if(closing||!clearingBrowsingData)return;
-      offlinePages.clearViewerHistoryAndCache(()->finishBrowsingDataReset(engineOk),()->finishBrowsingDataReset(false));
+      offlinePages.clearViewerHistoryAndCache(()->{
+        if(!fullReset){finishBrowsingDataReset(engineOk);return;}
+        try{android.webkit.WebStorage.getInstance().deleteAllData();android.webkit.CookieManager.getInstance().removeAllCookies(ignored->{android.webkit.CookieManager.getInstance().flush();finishBrowsingDataReset(engineOk);});}
+        catch(RuntimeException e){finishBrowsingDataReset(false);}
+      },()->finishBrowsingDataReset(false));
     }
     private void finishBrowsingDataReset(boolean success){
       if(closing||!clearingBrowsingData)return;
-      if(success)success=prefs.edit().remove(RESET_PENDING).commit();
+      if(success)success=prefs.edit().remove(RESET_PENDING).remove("reset_full").commit();
       clearingBrowsingData=false;
       if(clearingDialog!=null){clearingDialog.dismiss();clearingDialog=null;}
-      if(success){restoreTabs();toast("기록 삭제 완료 · 로그인 정보 유지");}
+      if(success){boolean all=fullReset;fullReset=false;restoreTabs();toast(all?"전체 개인정보 삭제 완료":"기록 삭제 완료 · 로그인 정보 유지");}
       else showResetFailure();
     }
     private void showResetFailure(){
@@ -2039,6 +2080,8 @@ public class MainActivity extends Activity {
           case 8: // offline page snapshot
             p.moveTo(5,3);p.lineTo(14,3);p.lineTo(19,8);p.lineTo(19,20);p.lineTo(5,20);p.close();c.drawPath(p,paint);
             c.drawLine(14,3,14,8,paint);c.drawLine(14,8,19,8,paint);c.drawLine(12,9,12,16,paint);c.drawLine(9,13,12,16,paint);c.drawLine(12,16,15,13,paint);break;
+          case 10: // private tab
+            c.drawRoundRect(3,9,21,20,3,3,paint);c.drawArc(7,2,17,14,180,180,false,paint);c.drawCircle(12,14,1,paint);break;
           case 9: // saved page archive
             c.drawRoundRect(3,7,21,20,2,2,paint);c.drawRoundRect(2,3,22,8,2,2,paint);c.drawLine(9,12,15,12,paint);break;
         }c.restore();
@@ -2049,8 +2092,8 @@ public class MainActivity extends Activity {
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
       LinearLayout panel=column();menuPanel=panel;menuDialog=d;panel.setPadding(dp(8),dp(8),dp(8),dp(8));panel.setBackground(PopupStyle.background(this));panel.setClipToOutline(true);
       ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(false);scroll.setBackground(PopupStyle.background(this));scroll.setClipToOutline(true);scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
-      int[] items={2,8,9,5,7,4,3,6};
-      String[] labels={"북마크","현재 페이지 추가","저장한 페이지","데스크탑 모드","광고 차단","설정","방문 기록","앱 정보"};
+      int[] items={10,2,8,9,5,7,4,3,6};
+      String[] labels={"새 시크릿 탭","북마크","현재 페이지 추가","저장한 페이지","데스크탑 모드","광고 차단","설정","방문 기록","앱 정보"};
       for(int i=0;i<items.length;i++){
         final int n=items[i];LinearLayout tile=row();tile.setFocusable(true);tile.setPadding(dp(6),0,dp(10),0);
         tile.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,12)));
@@ -2083,10 +2126,11 @@ public class MainActivity extends Activity {
       w.setLayout(width,height);WindowManager.LayoutParams attrs=w.getAttributes();
       attrs.x=dp(8);attrs.y=dp(l.menuAnchorOffset);attrs.dimAmount=.16f;w.setAttributes(attrs);
     }
-    private void menuAction(int n){switch(n){case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:toggleDesktopMode();break;case 6:updater.show();break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
+    private void menuAction(int n){switch(n){case 10:if(tabs.size()>=12)toast("최대 12개 탭");else{Tab t=createTab(true,false,true);select(t);toast("시크릿 탭 · 방문 기록 및 열린 탭 저장 안 함");}break;case 2:items(true);break;case 3:items(false);break;case 4:settings();break;case 5:toggleDesktopMode();break;case 6:updater.show();break;case 7:openBlockerOptions();break;case 8:saveCurrentOffline();break;case 9:offlinePages.showList(null);break;}}
 
     private void saveCurrentOffline(){
       Tab t=active;
+      if(t!=null&&t.privateMode){toast("시크릿 탭에서는 오프라인 저장하지 않습니다.");return;}
       if(t==null||t.home||!BrowserRules.webUrl(t.url)||!t.session.isOpen()){toast("저장할 웹페이지를 먼저 열어 주세요.");return;}
       if(t.pendingUrl!=null||t.progress<100){toast("페이지 로딩이 끝난 후 저장해 주세요.");return;}
       String url=t.url;GeckoSession session=t.session;
@@ -2143,7 +2187,7 @@ public class MainActivity extends Activity {
       tintSettingSwitch(sw);sw.setPadding(dp(14),dp(6),dp(14),dp(6));sw.setMinHeight(dp(56));
       sw.setChecked(prefs.getBoolean(ANDROID_AUTOFILL,true));list.addView(sw,new LinearLayout.LayoutParams(-1,-2));
       sw.setOnCheckedChangeListener((button,enabled)->{
-        prefs.edit().putBoolean(ANDROID_AUTOFILL,enabled).apply();applyAndroidAutofill(enabled);
+        prefs.edit().putBoolean(ANDROID_AUTOFILL,enabled).apply();applyAndroidAutofill(enabled&&(active==null||!active.privateMode));
         if(enabled){
           android.view.autofill.AutofillManager manager=getSystemService(android.view.autofill.AutofillManager.class);
           if(manager==null||!manager.isEnabled())toast("휴대폰 설정에서 기본 자동 완성 서비스를 선택해 주세요.");
@@ -2163,7 +2207,9 @@ public class MainActivity extends Activity {
       servers.setSelection(dnsPolicy.preferred==SecureDnsPolicy.Provider.GOOGLE?1:0);options.addView(servers,new LinearLayout.LayoutParams(dp(152),-1));
       Switch automatic=new Switch(this);automatic.setText("접속 실패 시 자동 재시도");automatic.setTextColor(INK);automatic.setTextSize(15);tintSettingSwitch(automatic);
       automatic.setChecked(dnsPolicy.automatic);section.addView(automatic,new LinearLayout.LayoutParams(-1,dp(52)));
-      Runnable refresh=()->{boolean on=enabled.isChecked();servers.setEnabled(on);automatic.setEnabled(on);label.setAlpha(on?1f:.45f);};
+      Switch strict=new Switch(this);strict.setText("엄격한 보안 DNS · 일반 DNS 사용 안 함");strict.setTextSize(14);strict.setTextColor(INK);tintSettingSwitch(strict);strict.setChecked(dnsPolicy.strict);section.addView(strict,new LinearLayout.LayoutParams(-1,dp(56)));
+      strict.setOnCheckedChangeListener((v,checked)->{dnsPolicy.strict=checked;prefs.edit().putBoolean("dns_strict",checked).apply();saveDnsSettings(enabled.isChecked(),automatic.isChecked(),dnsPolicy.preferred);});
+      Runnable refresh=()->{boolean on=enabled.isChecked();servers.setEnabled(on);automatic.setEnabled(on);strict.setEnabled(on);label.setAlpha(on?1f:.45f);};
       refresh.run();
       enabled.setOnCheckedChangeListener((v,checked)->{saveDnsSettings(checked,automatic.isChecked(),dnsPolicy.preferred);refresh.run();});
       automatic.setOnCheckedChangeListener((v,checked)->saveDnsSettings(enabled.isChecked(),checked,dnsPolicy.preferred));
@@ -2187,11 +2233,21 @@ public class MainActivity extends Activity {
         if(browsing.getChildCount()>0)settingsDivider(browsing);browsing.addView(sw,new LinearLayout.LayoutParams(-1,-2));
       }
       settingsDivider(browsing);addAndroidAutofillSetting(browsing);
-      addSecureDnsSetting(settingsGroup(list,"보안 및 연결"));
+      LinearLayout security=settingsGroup(list,"보안 및 연결");
+      addSecureDnsSetting(security);settingsDivider(security);
+      Switch https=new Switch(this);https.setText("HTTPS 전용 모드");https.setTextSize(15);https.setTextColor(INK);https.setPadding(dp(14),0,dp(14),0);tintSettingSwitch(https);https.setChecked(prefs.getBoolean("https_only",false));security.addView(https,new LinearLayout.LayoutParams(-1,dp(56)));
+      https.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("https_only",checked).apply();runtime.getSettings().setAllowInsecureConnections(httpsMode());});
+      settingsDivider(security);settingsAction(security,"사이트 권한 관리",()->{d.dismiss();sitePermissions.manage(null);});
+      settingsDivider(security);settingsAction(security,"전체 개인정보 삭제",()->{d.dismiss();confirmFullReset();});
       d.setOnDismissListener(v->{if(settingSwitches==switches)settingSwitches=null;});
       showSheet(d);Window w=d.getWindow();if(w!=null)w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
+    private void settingsAction(LinearLayout group,String name,Runnable action){TextView v=sheetText(name,15,INK);v.setPadding(dp(14),0,dp(14),0);group.addView(v,new LinearLayout.LayoutParams(-1,dp(54)));v.setOnClickListener(w->action.run());}
+    private void showConnectionInfo(){
+      Tab t=active;if(t==null)return;String origin=PrivacyRules.origin(t.url);
+      PopupStyle.alert(this).setTitle(t.privateMode?"시크릿 탭":"연결 정보").setMessage((origin.isEmpty()?"":origin+"\n\n")+(t.secure?"HTTPS 보안 연결이 확인되었습니다.":t.home?"방문 기록을 저장하지 않는 시크릿 탭입니다.":"보안 연결이 확인되지 않았습니다. 민감한 정보를 입력하지 마세요.")+(t.privateMode?"\n시크릿 탭은 앱 기록 및 세션 복원에서 제외됩니다.":"")).setPositiveButton("닫기",null).setNeutralButton("사이트 권한",(d,w)->sitePermissions.manage(origin)).show();
+    }
     private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
     private void restoreForegroundDisplay(){
@@ -2236,7 +2292,8 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle outState){persistTabs();super.onSaveInstanceState(outState);}
     @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home&&active.session.isOpen())active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
     @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(browserFiles!=null&&browserFiles.onActivityResult(request,result,data))return;if(updater!=null)updater.onActivityResult(request,result,data);}
     @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
-    @Override protected void onDestroy(){closing=true;cancelChromeAnimation();if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(bookmarkDialog!=null)bookmarkDialog.dismiss();bookmarkIconViews.clear();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(sitePermissions!=null)sitePermissions.onRequestPermissionsResult(request);}
+    @Override protected void onDestroy(){closing=true;if(browserFiles!=null)browserFiles.close();if(sitePermissions!=null)sitePermissions.cancelPending();cancelChromeAnimation();if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(bookmarkDialog!=null)bookmarkDialog.dismiss();bookmarkIconViews.clear();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
 }

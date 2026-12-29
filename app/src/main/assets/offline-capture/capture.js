@@ -128,12 +128,19 @@
       }
       if(tag==="style")jobs.push((async()=>{copy.textContent=await rewriteCSS(el.textContent||"",baseURL);})());
       if(copy.hasAttribute("style"))jobs.push((async()=>{copy.setAttribute("style",await rewriteCSS(el.getAttribute("style")||"",baseURL));})());
-      if(tag==="input"){if(!["password","file","hidden"].includes(el.type.toLowerCase()))copy.setAttribute("value",el.value);else copy.removeAttribute("value");
-        if(el.checked)copy.setAttribute("checked","");else copy.removeAttribute("checked");copy.setAttribute("disabled","");}
-      if(tag==="textarea"){copy.textContent=el.value;copy.setAttribute("disabled","");}
-      if(tag==="select"||tag==="button")copy.setAttribute("disabled","");
-      if(tag==="option"){if(el.selected)copy.setAttribute("selected","");else copy.removeAttribute("selected");}
-      if(copy.hasAttribute("contenteditable"))copy.removeAttribute("contenteditable");
+      // Never preserve user-entered/default controls, autofill, checked or selected state.
+      if(["input","textarea","select","option"].includes(tag)){
+        for(const attr of [...copy.attributes])if(["value","checked","selected","placeholder","autocomplete","aria-valuetext","aria-valuenow"].includes(attr.name.toLowerCase())||attr.name.startsWith("data-"))copy.removeAttribute(attr.name);
+        if(tag==="textarea")copy.textContent="";
+        if(tag==="select")copy.replaceChildren();
+        if(tag!=="option")copy.setAttribute("disabled","");
+      }
+      if(tag==="button")copy.setAttribute("disabled","");
+      if(copy.hasAttribute("contenteditable")){
+        if(el.getAttribute("contenteditable")!=="false")copy.replaceChildren();
+        copy.removeAttribute("contenteditable");
+      }
+
     }
     await Promise.all(jobs);
     // Force an offline-only security policy, even if a page contains unexpected markup.
