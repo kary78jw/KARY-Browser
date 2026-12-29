@@ -30,6 +30,10 @@ final class SiteIconPolicy {
     static boolean sameDocument(String a,String b){
         URI x=parse(a),y=parse(b);return origin(x,y)&&path(x).equals(path(y))&&Objects.equals(x.getRawQuery(),y.getRawQuery());
     }
+    // A same-origin icon fills an empty slot; a known exact document wins.
+    static boolean shouldReplaceBookmarkIcon(String bookmark,boolean hasStored,String candidate){
+        return sameOrigin(bookmark,candidate)&&(!hasStored||sameDocument(bookmark,candidate));
+    }
     private static long uint(byte[] b,int i){
         return ((long)(b[i]&255)<<24)|((long)(b[i+1]&255)<<16)|((long)(b[i+2]&255)<<8)|(b[i+3]&255);
     }

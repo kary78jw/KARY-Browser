@@ -14,6 +14,12 @@ public final class SiteIconPolicyTest {
     check(!SiteIconPolicy.sameDocument("https://example.com/a","https://example.com/b"));
     check(!SiteIconPolicy.sameDocument("https://example.com/a?q=1","https://example.com/a?q=2"));
     check(!SiteIconPolicy.sameDocument(null,"https://example.com"));
+    check(SiteIconPolicy.shouldReplaceBookmarkIcon("https://example.com/a",false,"https://example.com/b"));
+    check(SiteIconPolicy.shouldReplaceBookmarkIcon("https://example.com/a",true,"https://example.com/a"));
+    check(!SiteIconPolicy.shouldReplaceBookmarkIcon("https://example.com/a",true,"https://example.com/b"));
+    check(!SiteIconPolicy.shouldReplaceBookmarkIcon("https://example.com/a",false,"https://other.example.com/a"));
+    check(!SiteIconPolicy.shouldReplaceBookmarkIcon("https://example.com/a",false,"http://example.com/a"));
+    check(SiteIconPolicy.shouldReplaceBookmarkIcon("https://example.com/a",true,"https://example.com/a#fragment"));
     byte[] image=new byte[33];
     int[] head={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,32,0,0,0,32};
     for(int i=0;i<head.length;i++)image[i]=(byte)head[i];

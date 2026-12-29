@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     private final TabSessionBinding.ForegroundDisplay foregroundDisplay=new TabSessionBinding.ForegroundDisplay();
     private int previousOrientation;
     private JSONArray history,bookmarks,shortcuts;
+    private Dialog bookmarkDialog;
+    private final HashMap<String,BookmarkIconView> bookmarkIconViews=new HashMap<>();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private class Tab {
       GeckoSession session=new GeckoSession();
@@ -98,7 +100,7 @@ public class MainActivity extends Activity {
       boolean waitingRecoveryPage,verifyAfterLoad,wasOpened;
       String url="",title="새 탭",mediaTitle="",pendingUrl=null;
       boolean home=true,back=false,forward=false,playing=false,desktop=false,deferred=false;
-      int progress=0,scrollY=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage=""; int previewGeneration=0;
+      int progress=0,scrollY=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage="",siteIconPng=""; int previewGeneration=0;
     }
     @Override public void onCreate(Bundle state){
       super.onCreate(state);
@@ -478,7 +480,8 @@ public class MainActivity extends Activity {
               if(!SiteIconPolicy.validPng(raw))return;
               Bitmap decoded=BitmapFactory.decodeByteArray(raw,0,raw.length);
               if(decoded==null||decoded.getWidth()>SiteIconPolicy.MAX_SIDE||decoded.getHeight()>SiteIconPolicy.MAX_SIDE)return;
-              t.siteIcon=decoded;t.siteIconPage=page;refreshTabletTabs();
+              t.siteIcon=decoded;t.siteIconPage=page;t.siteIconPng=png;refreshTabletTabs();
+              rememberBookmarkIcon(page,png,decoded);
             }catch(RuntimeException ignored){}
           });
           return GeckoResult.fromValue(true);
@@ -1530,7 +1533,7 @@ public class MainActivity extends Activity {
         if(gecko.getSession()==t.session)bindTabDisplay(null,true);
         active=null;removeHomePanel();
       }
-      offlineCapture.forget(t.session);if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.siteIcon=null;t.siteIconPage="";t.lastSessionState=null;t.previewGeneration++;
+      offlineCapture.forget(t.session);if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.siteIcon=null;t.siteIconPage="";t.siteIconPng="";t.lastSessionState=null;t.previewGeneration++;
       if(t.session.isOpen())t.session.close();
       if(tabs.isEmpty())createTab(true,true);
       else if(wasActive)select(tabs.get(Math.min(index,tabs.size()-1)));
@@ -1586,7 +1589,9 @@ public class MainActivity extends Activity {
       if(bookmarked(active.url)){
         for(int i=bookmarks.length()-1;i>=0;i--){JSONObject item=bookmarks.optJSONObject(i);if(item!=null&&active.url.equals(item.optString("url")))bookmarks.remove(i);}
         prefs.edit().putString("bookmarks",bookmarks.toString()).apply();toast("북마크 해제");
-      }else{record(bookmarks,"bookmarks",active);toast("북마크 저장");}
+      }else{record(bookmarks,"bookmarks",active);
+        if(active.siteIcon!=null&&SiteIconPolicy.sameOrigin(active.url,active.siteIconPage))rememberBookmarkIcon(active.siteIconPage,active.siteIconPng,active.siteIcon);
+        toast("북마크 저장");}
       updateBookmarkButton();
     }
     private String bookmarkLabel(JSONObject item){
@@ -1638,12 +1643,55 @@ public class MainActivity extends Activity {
       line.setBackground(PopupStyle.card(this));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(8);
       list.addView(line,p);return line;
     }
-    private LinearLayout popupSiteLabel(String title,String url){
+    // Keep only icons associated with bookmarks, not a separate browsing-history cache.
+    // Prefer the exact page's favicon over a same-site fallback.
+    private Bitmap decodeBookmarkIcon(JSONObject item){
+      String png=item.optString("icon_png");
+      if(png.isEmpty()||png.length()>SiteIconPolicy.MAX_BASE64)return null;
+      try{byte[] raw=android.util.Base64.decode(png,android.util.Base64.NO_WRAP);if(!SiteIconPolicy.validPng(raw))return null;
+        Bitmap b=BitmapFactory.decodeByteArray(raw,0,raw.length);return b!=null&&b.getWidth()<=SiteIconPolicy.MAX_SIDE&&b.getHeight()<=SiteIconPolicy.MAX_SIDE?b:null;
+      }catch(RuntimeException e){return null;}
+    }
+    private Bitmap bookmarkIcon(JSONObject item){
+      String url=item.optString("url");
+      for(Tab t:tabs)if(t.siteIcon!=null&&!t.home&&SiteIconPolicy.sameDocument(url,t.siteIconPage))return t.siteIcon;
+      Bitmap stored=decodeBookmarkIcon(item);if(stored!=null)return stored;
+      for(Tab t:tabs)if(t.siteIcon!=null&&!t.home&&SiteIconPolicy.sameOrigin(url,t.siteIconPage))return t.siteIcon;
+      return null;
+    }
+    private void rememberBookmarkIcon(String page,String png,Bitmap bitmap){
+      if(bookmarks==null||png.isEmpty()||png.length()>SiteIconPolicy.MAX_BASE64||bitmap==null)return;
+      boolean changed=false;
+      for(int i=0;i<bookmarks.length();i++){
+        JSONObject item=bookmarks.optJSONObject(i);if(item==null)continue;
+        String url=item.optString("url"),oldPng=item.optString("icon_png");
+        boolean exact=SiteIconPolicy.sameDocument(url,page),oldExact=item.optBoolean("icon_exact");
+        if(!SiteIconPolicy.shouldReplaceBookmarkIcon(url,!oldPng.isEmpty(),page))continue;
+        if(!png.equals(oldPng)||exact!=oldExact){
+          try{item.put("icon_exact",exact);item.put("icon_png",png);changed=true;}catch(JSONException ignored){}
+        }
+        BookmarkIconView view=bookmarkIconViews.get(url);if(view!=null)view.showBitmap(bitmap);
+      }
+      if(changed)prefs.edit().putString("bookmarks",bookmarks.toString()).apply();
+    }
+    private final class BookmarkIconView extends FrameLayout{
+      private final TextView fallback;private final ImageView image;
+      BookmarkIconView(String mark){super(MainActivity.this);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        fallback=text(mark,18,MINT_INK);fallback.setTypeface(null,Typeface.BOLD);fallback.setBackground(rounded(0xffdff5ee,12));
+        addView(fallback,new FrameLayout.LayoutParams(-1,-1));
+        image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setPadding(dp(2),dp(2),dp(2),dp(2));
+        image.setBackground(rounded(Color.TRANSPARENT,10));image.setClipToOutline(true);addView(image,new FrameLayout.LayoutParams(-1,-1));showBitmap(null);
+      }
+      void showBitmap(Bitmap bitmap){image.setImageBitmap(bitmap);image.setVisibility(bitmap==null?View.GONE:View.VISIBLE);fallback.setVisibility(bitmap==null?View.VISIBLE:View.GONE);}
+    }
+    private LinearLayout popupSiteLabel(String title,String url){return popupSiteLabel(title,url,null);}
+    private LinearLayout popupSiteLabel(String title,String url,JSONObject bookmark){
       LinearLayout hit=row();hit.setMinimumHeight(dp(54));hit.setFocusable(true);hit.setBackground(PopupStyle.pressable(this,Color.TRANSPARENT,12));
       String safeTitle=title==null||title.trim().isEmpty()?BrowserRules.siteName(url,""):title.trim();
       String mark=safeTitle.substring(0,safeTitle.offsetByCodePoints(0,1)).toUpperCase(Locale.ROOT);
-      TextView icon=text(mark,18,MINT_INK);icon.setTypeface(null,Typeface.BOLD);icon.setBackground(rounded(0xffdff5ee,12));
-      icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);hit.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));
+      if(bookmark!=null){BookmarkIconView icon=new BookmarkIconView(mark);icon.showBitmap(bookmarkIcon(bookmark));bookmarkIconViews.put(url,icon);hit.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));}
+      else{TextView icon=text(mark,18,MINT_INK);icon.setTypeface(null,Typeface.BOLD);icon.setBackground(rounded(0xffdff5ee,12));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);hit.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));}
       LinearLayout copy=column();copy.setPadding(dp(12),dp(4),dp(4),dp(4));hit.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
       TextView label=sheetText(safeTitle,15,INK);label.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));label.setPadding(0,0,0,0);
       label.setMaxLines(2);label.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(label,new LinearLayout.LayoutParams(-1,-2));
@@ -1653,13 +1701,13 @@ public class MainActivity extends Activity {
       hit.setContentDescription(safeTitle+(host==null?"":", "+host));return hit;
     }
     private void renderBookmarks(LinearLayout list,Dialog dialog){
-      list.removeAllViews();
+      bookmarkIconViews.clear();list.removeAllViews();
       if(bookmarks.length()==0){list.addView(sheetText("저장된 북마크가 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));return;}
       Runnable refresh=()->{if(dialog.isShowing())renderBookmarks(list,dialog);};
       for(int i=bookmarks.length()-1;i>=0;i--){
         JSONObject item=bookmarks.optJSONObject(i);if(item==null)continue;
         String url=item.optString("url"),name=bookmarkLabel(item);if(!BrowserRules.webUrl(url))continue;
-        LinearLayout line=popupSiteRow(list),label=popupSiteLabel(name,url);
+        LinearLayout line=popupSiteRow(list),label=popupSiteLabel(name,url,item);
         line.addView(label,new LinearLayout.LayoutParams(0,-2,1));label.setOnClickListener(v->{dialog.dismiss();go(url);});
         label.setOnLongClickListener(v->{bookmarkActions(url,refresh);return true;});
         TextView more=text("⋮",24,MUTED);more.setContentDescription(name+" 북마크 관리");more.setFocusable(true);more.setBackground(PopupStyle.pressable(this,Color.TRANSPARENT,12));
@@ -1669,7 +1717,7 @@ public class MainActivity extends Activity {
     }
     private void items(boolean fav){
       LinearLayout list=column();
-      if(fav){Dialog d=sheet("북마크",list);renderBookmarks(list,d);showSheet(d);return;}
+      if(fav){Dialog d=sheet("북마크",list);bookmarkDialog=d;d.setOnDismissListener(v->{if(bookmarkDialog==d){bookmarkDialog=null;bookmarkIconViews.clear();}});renderBookmarks(list,d);showSheet(d);return;}
       TextView clear=action("기록 삭제",false,()->{});
       Dialog d=sheet("방문 기록",list,clear);
       clear.setContentDescription("방문 기록 및 캐시 삭제 · 로그인 정보 유지");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
@@ -1707,7 +1755,7 @@ public class MainActivity extends Activity {
         catch(RuntimeException e){closedSessions=false;}
       }
       for(Tab t:oldTabs){
-        t.previewGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.siteIcon=null;t.siteIconPage="";t.pendingUrl=null;t.lastSessionState=null;t.url="";t.title="";t.mediaTitle="";
+        t.previewGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.siteIcon=null;t.siteIconPage="";t.siteIconPng="";t.pendingUrl=null;t.lastSessionState=null;t.url="";t.title="";t.mediaTitle="";
         try{offlineCapture.forget(t.session);}catch(RuntimeException e){closedSessions=false;}
         try{if(t.media!=null)t.media.stop();}catch(RuntimeException e){closedSessions=false;}finally{t.media=null;t.playing=false;}
         if(t.session.isOpen()){
@@ -1973,5 +2021,5 @@ public class MainActivity extends Activity {
     @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
     @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
-    @Override protected void onDestroy(){closing=true;cancelChromeAnimation();if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
+    @Override protected void onDestroy(){closing=true;cancelChromeAnimation();if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(bookmarkDialog!=null)bookmarkDialog.dismiss();bookmarkIconViews.clear();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
 }
