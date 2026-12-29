@@ -47,6 +47,14 @@ public class OfflineArchiveTest {
             int before=a.list().size();boolean denied=false;
             try(InputStream in=stream("not HTML")){a.saveHtml(in,"bad","https://example.org",1,0);}catch(IOException ex){denied=true;}
             check(denied&&a.list().size()==before);
+            // Reorder by archive ID, preserving actual data and newest-first for new saves.
+            OfflineArchive.Entry second=a.list().get(1);check(a.move(h.id,second.id));
+            check(new OfflineArchive(dir).list().get(1).id.equals(h.id));
+            check(!a.move(h.id,h.id)&&!a.move(h.id,"invalid"));
+            OfflineArchive.Entry newest;try(InputStream in=stream(html)){newest=a.saveHtml(in,"new","https://example.org/new",999,0);}
+            check(a.list().get(0).id.equals(newest.id)&&a.list().get(2).id.equals(h.id));
+            check(a.delete(newest));check(a.list().get(0).id.equals(second.id));
+            check(a.move(h.id,second.id)&&new OfflineArchive(dir).list().get(0).id.equals(h.id));
             check(a.delete(h)&&!a.html(h).exists()&&!a.thumb(h).exists()&&a.list().size()==1);
             check(!a.saveThumbnail(h,jpeg));
             check(Arrays.stream(dir.listFiles()).noneMatch(f->f.getName().endsWith(".part")));

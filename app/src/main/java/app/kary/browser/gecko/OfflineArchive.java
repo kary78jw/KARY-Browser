@@ -125,7 +125,30 @@ final class OfflineArchive {
                 result.add(new Entry(id,title.isEmpty()?url:title,url,created,size,pages,html,missing));
             }catch(Exception ignored){}
         }
-        result.sort((a,b)->Long.compare(b.created,a.created));return result;
+        result.sort((a,b)->Long.compare(b.created,a.created));
+        // Preserve explicit user order, with newly saved entries first.
+        List<String> order=readOrder();if(order.isEmpty())return result;
+        LinkedHashMap<String,Entry> remaining=new LinkedHashMap<>();for(Entry e:result)remaining.put(e.id,e);
+        ArrayList<Entry> known=new ArrayList<>();for(String id:order){Entry e=remaining.remove(id);if(e!=null)known.add(e);}
+        ArrayList<Entry> merged=new ArrayList<>(remaining.values());merged.addAll(known);return merged;
+    }
+    private List<String> readOrder(){
+        File file=new File(directory,"order.txt");ArrayList<String> ids=new ArrayList<>();
+        if(!file.isFile()||file.length()>1024*1024)return ids;
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.US_ASCII))){
+            String line;while((line=in.readLine())!=null)if(validId(line))ids.add(line);
+        }catch(IOException ignored){ids.clear();}return ids;
+    }
+    synchronized boolean move(String source,String target){
+        if(!validId(source)||!validId(target)||source.equals(target))return false;
+        List<Entry> entries=list();int from=-1,to=-1;
+        for(int i=0;i<entries.size();i++){String id=entries.get(i).id;if(source.equals(id))from=i;if(target.equals(id))to=i;}
+        if(from<0||to<0)return false;entries.add(to,entries.remove(from));
+        File file=new File(directory,"order.txt"),partial=new File(directory,"order.txt.part");
+        try(FileOutputStream out=new FileOutputStream(partial)){
+            for(Entry e:entries)out.write((e.id+"\n").getBytes(StandardCharsets.US_ASCII));out.getFD().sync();
+        }catch(IOException ex){partial.delete();return false;}
+        try{return partial.renameTo(file);}finally{partial.delete();}
     }
     synchronized boolean delete(Entry entry){
         File data=data(entry);
@@ -136,7 +159,7 @@ final class OfflineArchive {
         File[] files=directory.listFiles();if(files==null)return;
         long cutoff=System.currentTimeMillis()-24L*60*60*1000;
         for(File file:files){
-            String n=file.getName();int dot=n.indexOf('.');
+            String n=file.getName();if(n.equals("order.txt.part")&&file.lastModified()<=cutoff){file.delete();continue;}int dot=n.indexOf('.');
             if(dot<0||file.lastModified()>cutoff)continue;
             String id=n.substring(0,dot);if(!validId(id))continue;
             if(n.endsWith(".part"))file.delete();

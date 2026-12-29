@@ -1,6 +1,7 @@
 package app.kary.browser.gecko;
 
 import android.app.*;
+import android.content.ClipData;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
@@ -35,6 +36,7 @@ final class OfflinePages {
     private Dialog listing,reading;
     private PopupWindow actionsPopup;
     private SavedAdapter savedAdapter;
+    private SavedDrag savedDrag;
     private TextView empty;
     private ReaderSession reader;
     OfflinePages(Activity host,Predicate<String> openOriginal,OfflineCapture capture){
@@ -83,7 +85,7 @@ final class OfflinePages {
     // Preserve the original full-size list; round only its outer surface.
     void resizeListing(ResponsiveLayout l){
         if(listing==null||!listing.isShowing())return;
-        dismissActions();Window w=listing.getWindow();if(w!=null)w.setLayout(-1,-1);
+        dismissActions();if(savedDrag!=null)savedDrag.finish();Window w=listing.getWindow();if(w!=null)w.setLayout(-1,-1);
     }
     private void showRoundedListing(Dialog d){
         showFull(d);Window w=d.getWindow();
@@ -169,9 +171,9 @@ final class OfflinePages {
         list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,900);
         empty=text("저장한 페이지를 불러오는 중…",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(24),dp(24),dp(24));
         body.addView(empty,new FrameLayout.LayoutParams(-1,-1));
-        savedAdapter=new SavedAdapter();list.setAdapter(savedAdapter);list.setEmptyView(empty);
+        savedDrag=new SavedDrag(list,d);savedAdapter=new SavedAdapter(savedDrag);list.setAdapter(savedAdapter);list.setEmptyView(empty);
         d.setOnDismissListener(v->{
-            if(listing==d){dismissActions();listing=null;savedAdapter=null;empty=null;}
+            if(listing==d){dismissActions();if(savedDrag!=null)savedDrag.finish();savedDrag=null;listing=null;savedAdapter=null;empty=null;}
             if(!closed&&!suppressReturn&&returnToTabs!=null)handler.post(returnToTabs);
         });
         showRoundedListing(d);refreshList();
@@ -183,6 +185,8 @@ final class OfflinePages {
             List<OfflineArchive.Entry> entries=archive.list();
             ui(()->{if(listing==expected&&savedAdapter!=null){
                 empty.setText("저장한 페이지가 없습니다.\n하단 메뉴에서 현재 페이지를 추가하세요.");
+                if(savedDrag!=null&&savedDrag.saving)return;
+                if(savedDrag!=null&&savedDrag.source!=null)savedDrag.finish();
                 savedAdapter.entries=new ArrayList<>(entries);savedAdapter.notifyDataSetChanged();
             }});
         });
@@ -220,7 +224,65 @@ final class OfflinePages {
         if(closed||!BrowserRules.webUrl(e.url)||!openOriginal.test(e.url))return;
         suppressReturn=true;if(reading!=null)reading.dismiss();if(listing!=null)listing.dismiss();
     }
+    private final class SavedDragToken{
+        final SavedDrag owner;final String id;SavedDragToken(SavedDrag owner,String id){this.owner=owner;this.id=id;}
+    }
+    private final class SavedDrag{
+        final ListView list;final Dialog dialog;String source,target;float pointY;boolean saving;
+        final Runnable tick=this::autoScroll;
+        SavedDrag(ListView list,Dialog dialog){this.list=list;this.dialog=dialog;list.setOnDragListener(this::onDrag);}
+        boolean start(OfflineArchive.Entry entry,View card){
+            if(saving||savedAdapter==null||savedAdapter.getCount()<2||!dialog.isShowing()||!card.isAttachedToWindow())return true;
+            dismissActions();if(card.startDragAndDrop(ClipData.newPlainText("KARY saved page",""),new View.DragShadowBuilder(card),new SavedDragToken(this,entry.id),0))
+                card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);return true;
+        }
+        void style(View card){
+            Object id=card.getTag();boolean selected=Objects.equals(id,target)&&!Objects.equals(id,source);
+            if(selected){GradientDrawable bg=rounded(PANEL,12);bg.setStroke(dp(2),0xff279e87);card.setBackground(bg);}else card.setBackgroundColor(BG);
+            card.setAlpha(Objects.equals(id,source)?.45f:1f);
+        }
+        void styleVisible(){for(int i=0;i<list.getChildCount();i++)style(list.getChildAt(i));}
+        void setTarget(String id){if(!Objects.equals(id,target)){target=id;styleVisible();}}
+        String nearest(){
+            String id=null;float best=Float.MAX_VALUE;
+            for(int i=0;i<list.getChildCount();i++){View row=list.getChildAt(i);if(!(row.getTag() instanceof String))continue;
+                float distance=Math.abs(pointY-(row.getTop()+row.getHeight()/2f));if(distance<best){best=distance;id=(String)row.getTag();}}
+            return id;
+        }
+        int direction(){if(source==null)return 0;int edge=Math.min(dp(54),list.getHeight()/4);
+            if(pointY<edge&&list.canScrollVertically(-1))return -1;
+            if(pointY>list.getHeight()-edge&&list.canScrollVertically(1))return 1;return 0;}
+        void autoScroll(){int dir=direction();if(dir==0||!dialog.isShowing())return;list.scrollListBy(dir*dp(12));setTarget(nearest());handler.postDelayed(tick,32);}
+        void finish(){handler.removeCallbacks(tick);source=null;target=null;styleVisible();}
+        void persist(String from,String to){
+            if(from==null||to==null||from.equals(to)||saving||savedAdapter==null)return;
+            SavedAdapter adapter=savedAdapter;OfflineArchive.Entry a=null,b=null;
+            for(OfflineArchive.Entry e:adapter.entries){if(from.equals(e.id))a=e;if(to.equals(e.id))b=e;}
+            if(!TabSessionBinding.moveTo(adapter.entries,a,b))return;
+            saving=true;adapter.notifyDataSetChanged();
+            try{io.execute(()->{boolean ok=archive.move(from,to);List<OfflineArchive.Entry> entries=archive.list();ui(()->{
+                saving=false;if(listing==dialog&&savedAdapter==adapter){adapter.entries=new ArrayList<>(entries);adapter.notifyDataSetChanged();if(!ok)toast("순서 저장에 실패했습니다.");}
+            });});}
+            catch(RejectedExecutionException ex){saving=false;}
+        }
+        boolean onDrag(View v,DragEvent e){
+            switch(e.getAction()){
+                case DragEvent.ACTION_DRAG_STARTED:
+                    if(!(e.getLocalState() instanceof SavedDragToken))return false;SavedDragToken token=(SavedDragToken)e.getLocalState();
+                    if(token.owner!=this||saving)return false;source=token.id;target=source;styleVisible();return true;
+                case DragEvent.ACTION_DRAG_ENTERED:return source!=null;
+                case DragEvent.ACTION_DRAG_LOCATION:
+                    if(source==null)return false;pointY=e.getY();setTarget(nearest());handler.removeCallbacks(tick);if(direction()!=0)handler.postDelayed(tick,32);return true;
+                case DragEvent.ACTION_DRAG_EXITED:handler.removeCallbacks(tick);setTarget(null);return true;
+                case DragEvent.ACTION_DROP:
+                    if(source==null)return false;pointY=e.getY();String from=source,to=nearest();finish();persist(from,to);return true;
+                case DragEvent.ACTION_DRAG_ENDED:finish();return true;
+                default:return false;
+            }
+        }
+    }
     private final class SavedAdapter extends BaseAdapter{
+        final SavedDrag drag;SavedAdapter(SavedDrag drag){this.drag=drag;}
         List<OfflineArchive.Entry> entries=new ArrayList<>();
         @Override public int getCount(){return entries.size();}
         @Override public Object getItem(int position){return entries.get(position);}
@@ -239,7 +301,7 @@ final class OfflinePages {
             TextView detail=text(date+" · "+android.text.format.Formatter.formatFileSize(host,e.size)+" · "+(e.html?"HTML":e.pages+"쪽 PDF"),11,MUTED);detail.setMaxLines(2);labels.addView(detail);
             TextView more=text("⋮",24,INK);more.setGravity(Gravity.CENTER);more.setContentDescription("저장한 페이지 메뉴");more.setBackground(PopupStyle.pressable(host,Color.TRANSPARENT,12));more.setFocusable(true);more.setOnClickListener(v->actions(e,more));
             r.addView(more,new LinearLayout.LayoutParams(dp(42),dp(50)));
-            r.setOnClickListener(v->showReader(e));r.setOnLongClickListener(v->{actions(e,more);return true;});
+            r.setTag(e.id);drag.style(r);r.setOnClickListener(v->showReader(e));r.setOnLongClickListener(v->drag.start(e,r));
             r.setFocusable(true);r.setContentDescription(e.title+" 저장본");return r;
         }
     }
@@ -394,7 +456,7 @@ final class OfflinePages {
         }catch(RuntimeException e){failure.run();}
     }
     void close(){
-        closed=true;generation++;dismissActions();handler.removeCallbacksAndMessages(null);
+        closed=true;generation++;dismissActions();if(savedDrag!=null)savedDrag.finish();handler.removeCallbacksAndMessages(null);
         if(reading!=null)reading.dismiss();else if(reader!=null)reader.close();
         if(listing!=null)listing.dismiss();io.shutdownNow();
     }
