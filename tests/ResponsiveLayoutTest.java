@@ -69,8 +69,29 @@ final class ResponsiveLayoutTest {
             check(l.addressWidth+5*l.toolbarControlWidth+2*l.toolbarPadding==w);
             check(l.addressWidth>=340&&l.bottomBarHeight==0);
         }
+        checkSavedPanel();
         checkTabResize();
         System.out.println("Responsive layout: "+checks+" checks passed");
+    }
+    private static void checkSavedPanel(){
+        for(int w:new int[]{260,393,599,600,800,900,1200,1600})
+            for(int h:new int[]{320,479,480,600,800,1200}){
+                ResponsiveLayout l=new ResponsiveLayout(w,h);
+                if(l.expanded){
+                    check(l.savedPanelWidth>=320&&l.savedPanelWidth<=420);
+                    check(l.savedPanelWidth+l.savedPanelInset<w);
+                    check(l.savedPanelTop==l.menuAnchorOffset);
+                    check(l.savedPanelHeight>0&&l.savedPanelHeight+l.savedPanelTop+l.savedPanelInset<=h);
+                }else{
+                    check(l.savedPanelWidth==-1&&l.savedPanelHeight==-1);
+                    check(l.savedPanelTop==0&&l.savedPanelInset==0);
+                }
+            }
+        ResponsiveLayout landscape=new ResponsiveLayout(1200,800);
+        check(landscape.savedPanelWidth==372&&landscape.savedPanelHeight==668);
+        ResponsiveLayout portrait=new ResponsiveLayout(800,1200);
+        check(portrait.savedPanelWidth==320&&portrait.savedPanelHeight==1068);
+        check(new ResponsiveLayout(599,800).savedPanelWidth==-1);
     }
     private static void checkTabResize(){
         ResponsiveLayout landscape=new ResponsiveLayout(1280,800);

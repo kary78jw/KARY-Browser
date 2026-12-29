@@ -9,6 +9,7 @@ final class ResponsiveLayout {
     final int tabColumns,tabGridWidth,tabGridPadding,tabMargin,tabCardHeight;
     final int homeWidth,homeColumns,homeTopPadding;
     final int dialogWidth,dialogBodyHeight,menuWidth,menuRowHeight;
+    final int savedPanelWidth,savedPanelTop,savedPanelHeight,savedPanelInset;
 
     ResponsiveLayout(int widthDp,int heightDp){
         width=Math.max(1,widthDp);height=Math.max(1,heightDp);
@@ -41,6 +42,12 @@ final class ResponsiveLayout {
         dialogBodyHeight=Math.max(0,height-76);
         menuWidth=expanded?Math.min(292,width-24):Math.min(236,Math.max(1,width-16));
         menuRowHeight=expanded?56:52;
+        // Saved pages are a compact right-hand panel only on expanded app windows.
+        // Leave the live web page visible and avoid overriding compact phone layout.
+        savedPanelInset=expanded?12:0;
+        savedPanelWidth=expanded?clamp(Math.round(width*.31f),320,420):-1;
+        savedPanelTop=expanded?menuAnchorOffset:0;
+        savedPanelHeight=expanded?Math.max(1,height-savedPanelTop-24):-1;
     }
     int sheetBodyHeight(boolean footer){
         return Math.max(0,dialogBodyHeight-(footer?54:0));

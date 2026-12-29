@@ -8,6 +8,10 @@ import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.*;
 import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
 import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
@@ -38,6 +42,7 @@ final class OfflinePages {
     private SavedAdapter savedAdapter;
     private SavedDrag savedDrag;
     private TextView empty;
+    private ListingControls listingControls;
     private ReaderSession reader;
     OfflinePages(Activity host,Predicate<String> openOriginal,OfflineCapture capture){
         this.host=host;this.openOriginal=openOriginal;this.capture=capture;
@@ -82,15 +87,131 @@ final class OfflinePages {
             w.setStatusBarColor(BG);w.setNavigationBarColor(BG);
             w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
     }
-    // Preserve the original full-size list; round only its outer surface.
+    // Keep the same dialog, list, selection and scroll position across window changes.
+    // The compact layout remains the original full-screen rounded listing.
     void resizeListing(ResponsiveLayout l){
-        if(listing==null||!listing.isShowing())return;
-        dismissActions();if(savedDrag!=null)savedDrag.finish();Window w=listing.getWindow();if(w!=null)w.setLayout(-1,-1);
+        if(listing==null||!listing.isShowing()||listingControls==null)return;
+        dismissActions();if(savedDrag!=null)savedDrag.finish();
+        applyListingLayout(listing,l);
+    }
+    private void applyListingLayout(Dialog d,ResponsiveLayout l){
+        Window w=d.getWindow();ListingControls controls=listingControls;
+        if(w==null||controls==null)return;
+        boolean changed=controls.expanded!=l.expanded;
+        controls.expanded=l.expanded;
+        if(changed&&!l.expanded)controls.search(false);
+        controls.back.setVisibility(l.expanded?View.VISIBLE:View.GONE);
+        controls.find.setVisibility(l.expanded?View.VISIBLE:View.GONE);
+        controls.title.setGravity(l.expanded?Gravity.START|Gravity.CENTER_VERTICAL:Gravity.CENTER);
+        controls.header.getLayoutParams().height=dp(l.expanded?56:64);
+        controls.header.setPadding(dp(l.expanded?12:14),0,dp(l.expanded?12:14),0);
+        controls.header.requestLayout();
+        controls.screen.setBackground(l.expanded?PopupStyle.background(host):rounded(BG,26));
+        d.setCanceledOnTouchOutside(l.expanded);
+        w.setGravity(l.expanded?Gravity.TOP|Gravity.RIGHT:Gravity.CENTER);
+        WindowManager.LayoutParams a=w.getAttributes();
+        a.x=dp(l.savedPanelInset);a.y=dp(l.savedPanelTop);
+        a.width=l.expanded?dp(l.savedPanelWidth):WindowManager.LayoutParams.MATCH_PARENT;
+        a.height=l.expanded?dp(l.savedPanelHeight):WindowManager.LayoutParams.MATCH_PARENT;
+        if(l.expanded&&!controls.searching){
+            // The activity's actual visible frame excludes status/navigation bars.
+            Rect visible=new Rect();host.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
+            if(visible.height()>dp(l.savedPanelTop+120))
+                a.height=Math.min(a.height,visible.height()-dp(l.savedPanelTop+l.savedPanelInset));
+        }
+        // The browser stays clearly visible behind the tablet panel.
+        a.dimAmount=l.expanded?.06f:PopupStyle.DIM;
+        w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setAttributes(a);
+        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if(changed&&savedAdapter!=null)savedAdapter.notifyDataSetChanged();
     }
     private void showRoundedListing(Dialog d){
-        showFull(d);Window w=d.getWindow();
-        if(w!=null){w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams a=w.getAttributes();a.dimAmount=PopupStyle.DIM;w.setAttributes(a);}
+        Window w=d.getWindow();
+        if(w!=null){
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            w.setStatusBarColor(BG);w.setNavigationBarColor(BG);
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        applyListingLayout(d,readableLayout(0));d.show();
+    }
+    // Original KARY palette and thin line icons, not a platform-browser skin.
+    private final class ListingIcon extends View{
+        private final boolean search;
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        ListingIcon(boolean search,String label){
+            super(host);this.search=search;setContentDescription(label);
+            setFocusable(true);setClickable(true);
+            setBackground(PopupStyle.pressable(host,Color.TRANSPARENT,12));
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f;
+            paint.setColor(0xff176b58);paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+            if(search&&isSelected()){
+                c.drawLine(x-dp(6),y-dp(6),x+dp(6),y+dp(6),paint);
+                c.drawLine(x+dp(6),y-dp(6),x-dp(6),y+dp(6),paint);
+            }else if(search){
+                c.drawCircle(x-dp(2),y-dp(2),dp(6),paint);
+                c.drawLine(x+dp(3),y+dp(3),x+dp(9),y+dp(9),paint);
+            }else{
+                Path path=new Path();path.moveTo(x+dp(3),y-dp(8));path.lineTo(x-dp(5),y);path.lineTo(x+dp(3),y+dp(8));c.drawPath(path,paint);
+            }
+        }
+    }
+    private final class ListingControls{
+        final LinearLayout screen,header;
+        final TextView title;
+        final ListingIcon back,find;
+        final EditText filter;
+        boolean expanded,searching;
+        ListingControls(LinearLayout screen,Dialog dialog){
+            this.screen=screen;
+            screen.setFocusableInTouchMode(true);
+            header=row();header.setPadding(dp(12),0,dp(12),0);screen.addView(header,new LinearLayout.LayoutParams(-1,dp(64)));
+            back=new ListingIcon(false,"저장한 페이지 닫기");header.addView(back,new LinearLayout.LayoutParams(dp(44),-1));
+            back.setOnClickListener(v->{if(searching)search(false);else dialog.dismiss();});
+            title=text("저장한 페이지",18,INK);title.setTypeface(null,Typeface.BOLD);title.setPadding(dp(8),0,dp(8),0);
+            title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);header.addView(title,new LinearLayout.LayoutParams(0,-1,1));
+            find=new ListingIcon(true,"저장한 페이지 검색");header.addView(find,new LinearLayout.LayoutParams(dp(44),-1));
+            find.setOnClickListener(v->search(!searching));
+            filter=new EditText(host);filter.setSingleLine(true);filter.setTextSize(15);filter.setTextColor(INK);
+            filter.setHint("제목 또는 주소 검색");filter.setHintTextColor(MUTED);filter.setPadding(dp(12),0,dp(12),0);
+            filter.setBackground(rounded(PANEL,10));filter.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+            filter.setImeOptions(EditorInfo.IME_ACTION_SEARCH);filter.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(44));fp.setMargins(dp(12),0,dp(12),dp(8));
+            screen.addView(filter,fp);filter.setVisibility(View.GONE);
+            filter.addTextChangedListener(new TextWatcher(){
+                @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                @Override public void onTextChanged(CharSequence s,int start,int before,int count){
+                    if(savedDrag!=null)savedDrag.finish();
+                    if(savedAdapter!=null)savedAdapter.setQuery(s.toString());
+                }
+                @Override public void afterTextChanged(Editable s){}
+            });
+            filter.setOnEditorActionListener((v,action,event)->{
+                if(action!=EditorInfo.IME_ACTION_SEARCH)return false;
+                hideKeyboard();filter.clearFocus();screen.requestFocus();return true;
+            });
+        }
+        void hideKeyboard(){
+            InputMethodManager ime=(InputMethodManager)host.getSystemService(Activity.INPUT_METHOD_SERVICE);
+            if(ime!=null)ime.hideSoftInputFromWindow(filter.getWindowToken(),0);
+        }
+        void search(boolean open){
+            if(searching==open)return;
+            searching=open;dismissActions();if(savedDrag!=null)savedDrag.finish();
+            filter.setVisibility(open?View.VISIBLE:View.GONE);
+            find.setContentDescription(open?"검색 닫기":"저장한 페이지 검색");find.setSelected(open);find.invalidate();
+            if(open){
+                filter.requestFocus();filter.post(()->{
+                    if(!searching||listingControls!=this||!filter.hasFocus()||!filter.isShown())return;
+                    InputMethodManager ime=(InputMethodManager)host.getSystemService(Activity.INPUT_METHOD_SERVICE);
+                    if(ime!=null)ime.showSoftInput(filter,InputMethodManager.SHOW_IMPLICIT);
+                });
+            }else{
+                hideKeyboard();filter.setText("");filter.clearFocus();screen.requestFocus();
+            }
+        }
     }
     private static Bitmap smallPreview(Bitmap source){
         if(source==null||source.isRecycled()||source.getWidth()<1||source.getHeight()<1)return null;
@@ -163,20 +284,18 @@ final class OfflinePages {
         suppressReturn=false;
         LinearLayout screen=column();screen.setBackground(rounded(BG,26));screen.setClipToOutline(true);
         Dialog d=fullDialog(screen);listing=d;
-        LinearLayout h=row();h.setPadding(dp(14),0,dp(14),0);screen.addView(h,new LinearLayout.LayoutParams(-1,dp(64)));
-        TextView heading=text("저장한 페이지",18,INK);heading.setTypeface(null,Typeface.BOLD);heading.setGravity(Gravity.CENTER);heading.setPadding(dp(8),0,dp(8),0);
-        heading.setSingleLine(true);heading.setEllipsize(TextUtils.TruncateAt.END);h.addView(heading,new LinearLayout.LayoutParams(0,-1,1));
+        listingControls=new ListingControls(screen,d);
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         ListView list=new ListView(host);list.setDivider(new android.graphics.drawable.ColorDrawable(PANEL));list.setDividerHeight(dp(1));
-        list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,900);
+        list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));
         empty=text("저장한 페이지를 불러오는 중…",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(24),dp(24),dp(24));
         body.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         savedDrag=new SavedDrag(list,d);savedAdapter=new SavedAdapter(savedDrag);list.setAdapter(savedAdapter);list.setEmptyView(empty);
         d.setOnDismissListener(v->{
-            if(listing==d){dismissActions();if(savedDrag!=null)savedDrag.finish();savedDrag=null;listing=null;savedAdapter=null;empty=null;}
+            if(listing==d){dismissActions();if(savedDrag!=null)savedDrag.finish();savedDrag=null;listing=null;listingControls=null;savedAdapter=null;empty=null;}
             if(!closed&&!suppressReturn&&returnToTabs!=null)handler.post(returnToTabs);
         });
-        showRoundedListing(d);refreshList();
+        screen.requestFocus();showRoundedListing(d);refreshList();
     }
     private void refreshList(){
         if(closed||listing==null)return;
@@ -184,10 +303,9 @@ final class OfflinePages {
         io.execute(()->{
             List<OfflineArchive.Entry> entries=archive.list();
             ui(()->{if(listing==expected&&savedAdapter!=null){
-                empty.setText("저장한 페이지가 없습니다.\n하단 메뉴에서 현재 페이지를 추가하세요.");
                 if(savedDrag!=null&&savedDrag.saving)return;
                 if(savedDrag!=null&&savedDrag.source!=null)savedDrag.finish();
-                savedAdapter.entries=new ArrayList<>(entries);savedAdapter.notifyDataSetChanged();
+                savedAdapter.replaceEntries(entries);
             }});
         });
     }
@@ -232,7 +350,9 @@ final class OfflinePages {
         final Runnable tick=this::autoScroll;
         SavedDrag(ListView list,Dialog dialog){this.list=list;this.dialog=dialog;list.setOnDragListener(this::onDrag);}
         boolean start(OfflineArchive.Entry entry,View card){
-            if(saving||savedAdapter==null||savedAdapter.getCount()<2||!dialog.isShowing()||!card.isAttachedToWindow())return true;
+            if(saving||savedAdapter==null||!dialog.isShowing()||!card.isAttachedToWindow())return true;
+            if(!savedAdapter.query.isEmpty()){toast("검색을 닫으면 순서를 변경할 수 있습니다.");return true;}
+            if(savedAdapter.getCount()<2)return true;
             dismissActions();if(card.startDragAndDrop(ClipData.newPlainText("KARY saved page",""),new View.DragShadowBuilder(card),new SavedDragToken(this,entry.id),0))
                 card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);return true;
         }
@@ -255,13 +375,13 @@ final class OfflinePages {
         void autoScroll(){int dir=direction();if(dir==0||!dialog.isShowing())return;list.scrollListBy(dir*dp(12));setTarget(nearest());handler.postDelayed(tick,32);}
         void finish(){handler.removeCallbacks(tick);source=null;target=null;styleVisible();}
         void persist(String from,String to){
-            if(from==null||to==null||from.equals(to)||saving||savedAdapter==null)return;
+            if(from==null||to==null||from.equals(to)||saving||savedAdapter==null||!savedAdapter.query.isEmpty())return;
             SavedAdapter adapter=savedAdapter;OfflineArchive.Entry a=null,b=null;
             for(OfflineArchive.Entry e:adapter.entries){if(from.equals(e.id))a=e;if(to.equals(e.id))b=e;}
             if(!TabSessionBinding.moveTo(adapter.entries,a,b))return;
-            saving=true;adapter.notifyDataSetChanged();
+            saving=true;adapter.allEntries=new ArrayList<>(adapter.entries);adapter.notifyDataSetChanged();
             try{io.execute(()->{boolean ok=archive.move(from,to);List<OfflineArchive.Entry> entries=archive.list();ui(()->{
-                saving=false;if(listing==dialog&&savedAdapter==adapter){adapter.entries=new ArrayList<>(entries);adapter.notifyDataSetChanged();if(!ok)toast("순서 저장에 실패했습니다.");}
+                saving=false;if(listing==dialog&&savedAdapter==adapter){adapter.replaceEntries(entries);if(!ok)toast("순서 저장에 실패했습니다.");}
             });});}
             catch(RejectedExecutionException ex){saving=false;}
         }
@@ -283,22 +403,42 @@ final class OfflinePages {
     }
     private final class SavedAdapter extends BaseAdapter{
         final SavedDrag drag;SavedAdapter(SavedDrag drag){this.drag=drag;}
-        List<OfflineArchive.Entry> entries=new ArrayList<>();
+        List<OfflineArchive.Entry> allEntries=new ArrayList<>(),entries=new ArrayList<>();
+        String query="";
+        void replaceEntries(List<OfflineArchive.Entry> replacement){
+            allEntries=new ArrayList<>(replacement);applyQuery();
+        }
+        void setQuery(String value){query=value.trim().toLowerCase(Locale.ROOT);applyQuery();}
+        void applyQuery(){
+            entries=new ArrayList<>();
+            for(OfflineArchive.Entry e:allEntries){
+                if(query.isEmpty()||e.title.toLowerCase(Locale.ROOT).contains(query)||e.url.toLowerCase(Locale.ROOT).contains(query))entries.add(e);
+            }
+            if(empty!=null){
+                String menu=listingControls!=null&&listingControls.expanded?"메뉴":"하단 메뉴";
+                empty.setText(query.isEmpty()?"저장한 페이지가 없습니다.\n"+menu+"에서 현재 페이지를 추가하세요.":"검색 결과가 없습니다.");
+            }
+            notifyDataSetChanged();
+        }
         @Override public int getCount(){return entries.size();}
         @Override public Object getItem(int position){return entries.get(position);}
         @Override public long getItemId(int position){return position;}
         @Override public View getView(int index,View recycled,ViewGroup parent){
-            OfflineArchive.Entry e=entries.get(index);boolean large=readableLayout(0).expanded;
-            LinearLayout r=row();r.setPadding(dp(4),dp(10),dp(2),dp(10));r.setMinimumHeight(dp(large?112:92));r.setBackgroundColor(BG);
+            OfflineArchive.Entry e=entries.get(index);boolean large=listingControls!=null&&listingControls.expanded;
+            LinearLayout r=row();r.setPadding(dp(4),dp(10),dp(2),dp(10));r.setMinimumHeight(dp(large?96:92));r.setBackgroundColor(BG);
             ImageView thumb=new ImageView(host);thumb.setBackground(rounded(PANEL,12));thumb.setClipToOutline(true);thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
             thumb.setPadding(dp(3),dp(3),dp(3),dp(3));Bitmap bitmap=BitmapFactory.decodeFile(archive.thumb(e).getAbsolutePath());
             if(bitmap!=null){thumb.setPadding(0,0,0,0);thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);thumb.setImageBitmap(bitmap);}else{thumb.setImageResource(android.R.drawable.ic_menu_view);thumb.setPadding(dp(13),dp(13),dp(13),dp(13));}
-            r.addView(thumb,new LinearLayout.LayoutParams(dp(large?72:58),dp(large?92:72)));
+            r.addView(thumb,new LinearLayout.LayoutParams(dp(large?66:58),dp(large?66:72)));
             LinearLayout labels=column();labels.setPadding(dp(12),0,dp(4),0);r.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            TextView title=text(e.title,large?16:15,INK);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
+            TextView title=text(e.title,15,INK);title.setTypeface(large?Typeface.create("sans-serif-medium",Typeface.NORMAL):Typeface.DEFAULT_BOLD);title.setMaxLines(large?3:2);title.setEllipsize(TextUtils.TruncateAt.END);labels.addView(title);
             String domain=Uri.parse(e.url).getHost();TextView from=text(domain==null?e.url:domain,large?13:12,MUTED);from.setSingleLine(true);from.setEllipsize(TextUtils.TruncateAt.END);labels.addView(from);
             String date=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(e.created));
-            TextView detail=text(date+" · "+android.text.format.Formatter.formatFileSize(host,e.size)+" · "+(e.html?"HTML":e.pages+"쪽 PDF"),11,MUTED);detail.setMaxLines(2);labels.addView(detail);
+            String size=android.text.format.Formatter.formatFileSize(host,e.size);
+            TextView detail=text(large?size:date+" · "+size+" · "+(e.html?"HTML":e.pages+"쪽 PDF"),11,MUTED);
+            detail.setMaxLines(2);
+            if(large){detail.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);detail.setPadding(0,dp(4),0,0);}
+            labels.addView(detail);
             TextView more=text("⋮",24,INK);more.setGravity(Gravity.CENTER);more.setContentDescription("저장한 페이지 메뉴");more.setBackground(PopupStyle.pressable(host,Color.TRANSPARENT,12));more.setFocusable(true);more.setOnClickListener(v->actions(e,more));
             r.addView(more,new LinearLayout.LayoutParams(dp(42),dp(50)));
             r.setTag(e.id);drag.style(r);r.setOnClickListener(v->showReader(e));r.setOnLongClickListener(v->drag.start(e,r));
@@ -314,6 +454,7 @@ final class OfflinePages {
     }
     private void showReader(OfflineArchive.Entry e){
         if(closed||reading!=null)return;
+        if(listingControls!=null&&listingControls.searching){listingControls.hideKeyboard();listingControls.filter.clearFocus();}
         LinearLayout screen=column();screen.setBackgroundColor(PANEL);Dialog d=fullDialog(screen);reading=d;
         // Render only the saved page; online actions remain in the saved-list menu.
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
