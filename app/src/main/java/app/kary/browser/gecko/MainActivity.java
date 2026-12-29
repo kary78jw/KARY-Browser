@@ -279,22 +279,32 @@ public class MainActivity extends Activity {
         canvas.drawArc(3.5f,3.5f,20.5f,20.5f,40f,285f,false,paint);canvas.drawPath(arrow,paint);canvas.restore();
       }
     }
-    // Original Shield K geometry, without the launcher icon's dark background.
-    private class ShieldControl extends View {
+    // Share the original Shield K geometry between bookmark and refresh controls,
+    // without the launcher icon's dark background.
+    private static final class ShieldArtwork {
       private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
       private final Path main=new Path(),edge=new Path(),tip=new Path(),base=new Path();
-      ShieldControl(){super(MainActivity.this);
+      ShieldArtwork(){
         main.moveTo(97,131);main.lineTo(276,74);main.quadTo(280,73,284,75);main.lineTo(456,138);main.lineTo(312,283);main.lineTo(434,405);main.lineTo(375,450);main.lineTo(236,299);main.lineTo(236,423);main.lineTo(173,383);main.lineTo(173,184);main.lineTo(236,164);main.lineTo(236,272);main.lineTo(358,156);main.lineTo(276,127);main.lineTo(146,173);main.lineTo(146,394);main.quadTo(97,343,97,277);main.close();
         edge.moveTo(456,138);edge.lineTo(456,274);edge.quadTo(456,337,420,391);edge.lineTo(361,436);edge.lineTo(343,405);edge.lineTo(384,369);edge.quadTo(408,329,408,274);edge.lineTo(408,186);edge.close();
         tip.moveTo(146,355);tip.lineTo(173,382);tip.lineTo(173,420);tip.lineTo(146,394);tip.close();
         base.moveTo(173,382);base.lineTo(276,448);base.lineTo(343,405);base.lineTo(361,436);base.lineTo(276,489);base.lineTo(173,420);base.close();
+      }
+      void draw(Canvas c,float centerX,float centerY,float size,int mainColor,int accentColor){
+        float scale=size/416f;c.save();c.translate(centerX-276.5f*scale,centerY-281f*scale);c.scale(scale,scale);
+        paint.setStyle(Paint.Style.FILL);paint.setColor(accentColor);
+        c.drawPath(edge,paint);c.drawPath(tip,paint);c.drawPath(base,paint);paint.setColor(mainColor);c.drawPath(main,paint);c.restore();
+      }
+    }
+    private class ShieldControl extends View {
+      private final ShieldArtwork artwork=new ShieldArtwork();
+      ShieldControl(){super(MainActivity.this);
         setFocusable(true);
         setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,8)));
       }
       @Override protected void onDraw(Canvas c){
-        float size=dp(29),scale=size/416f;c.save();c.translate((getWidth()-359*scale)/2f-97*scale,(getHeight()-416*scale)/2f-73*scale);c.scale(scale,scale);
-        boolean enabled=active!=null&&!active.home&&bookmarked(active.url);paint.setStyle(Paint.Style.FILL);paint.setColor(enabled?MINT:0xff9cabad);
-        c.drawPath(edge,paint);c.drawPath(tip,paint);c.drawPath(base,paint);paint.setColor(enabled?MINT_INK:ADDRESS_ICON_COLOR);c.drawPath(main,paint);c.restore();
+        boolean enabled=active!=null&&!active.home&&bookmarked(active.url);
+        artwork.draw(c,getWidth()/2f,getHeight()/2f,dp(29),enabled?MINT_INK:ADDRESS_ICON_COLOR,enabled?MINT:0xff9cabad);
       }
     }
     private void buildUI(){
@@ -645,11 +655,9 @@ public class MainActivity extends Activity {
         &&t.scrollY<=0&&!fullscreen&&foreground&&hasWindowFocus()&&!prefs.getBoolean(RESET_PENDING,false)
         &&BrowserRules.webUrl(t.url)&&t.session.isOpen()&&gecko.getSession()==t.session;
     }
-    // One small rotating arrow, shown only for the approved pull/reload.
+    // One small rotating Shield K, inside the same 36dp circular holder.
     private final class PullRefreshIndicator extends View {
-      private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-      private final RectF ring=new RectF(9,9,27,27);
-      private final Path arrow=new Path();
+      private final ShieldArtwork artwork=new ShieldArtwork();
       private long spinStart;
       PullRefreshIndicator(){
         super(MainActivity.this);
@@ -669,13 +677,9 @@ public class MainActivity extends Activity {
         super.onDraw(canvas);if(getVisibility()!=View.VISIBLE)return;
         canvas.save();float size=Math.min(getWidth(),getHeight());
         canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);canvas.scale(size/36f,size/36f);
-        paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(2.2f);paint.setColor(0xff249f89);
         canvas.rotate((SystemClock.uptimeMillis()-spinStart)%800*360f/800f,18,18);
-        canvas.drawArc(ring,-90,270,false,paint);
-        // End of a clockwise 270-degree arc lies at the left; point upward.
-        arrow.reset();arrow.moveTo(5,22);arrow.lineTo(9,18);arrow.lineTo(13,22);
-        canvas.drawPath(arrow,paint);canvas.restore();
+        artwork.draw(canvas,18,18,22,MINT_INK,MINT);
+        canvas.restore();
         if(isShown())postInvalidateOnAnimation();
       }
     }
