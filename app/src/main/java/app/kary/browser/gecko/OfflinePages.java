@@ -80,20 +80,15 @@ final class OfflinePages {
             w.setStatusBarColor(BG);w.setNavigationBarColor(BG);
             w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
     }
-    // Match the floating rounded popup style without changing the full-screen reader.
+    // Preserve the original full-size list; round only its outer surface.
     void resizeListing(ResponsiveLayout l){
         if(listing==null||!listing.isShowing())return;
-        Window w=listing.getWindow();if(w==null)return;
-        w.setGravity(l.expanded?Gravity.CENTER:Gravity.BOTTOM);
-        int height=Math.min(640,Math.max(1,Math.round(l.height*.80f)));
-        w.setLayout(dp(l.expanded?l.dialogWidth:Math.max(1,l.width-24)),dp(height));
-        WindowManager.LayoutParams a=w.getAttributes();a.y=l.expanded?0:dp(12);w.setAttributes(a);
+        dismissActions();Window w=listing.getWindow();if(w!=null)w.setLayout(-1,-1);
     }
     private void showRoundedListing(Dialog d){
-        d.setCanceledOnTouchOutside(true);d.show();Window w=d.getWindow();
-        if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        showFull(d);Window w=d.getWindow();
+        if(w!=null){w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             WindowManager.LayoutParams a=w.getAttributes();a.dimAmount=PopupStyle.DIM;w.setAttributes(a);}
-        resizeListing(readableLayout(0));
     }
     private static Bitmap smallPreview(Bitmap source){
         if(source==null||source.isRecycled()||source.getWidth()<1||source.getHeight()<1)return null;
@@ -164,14 +159,14 @@ final class OfflinePages {
     void showList(Runnable returnToTabs){
         if(closed||listing!=null)return;
         suppressReturn=false;
-        LinearLayout screen=column();screen.setPadding(dp(16),dp(10),dp(16),dp(16));screen.setBackground(PopupStyle.background(host));screen.setClipToOutline(true);
+        LinearLayout screen=column();screen.setBackground(rounded(BG,26));screen.setClipToOutline(true);
         Dialog d=fullDialog(screen);listing=d;
-        TextView heading=text("저장한 페이지",22,INK);heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(4),0,dp(6),0);
-        heading.setSingleLine(true);heading.setEllipsize(TextUtils.TruncateAt.END);screen.addView(heading,new LinearLayout.LayoutParams(-1,dp(54)));
-        View separator=new View(host);separator.setBackgroundColor(PopupStyle.LINE);LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));rule.topMargin=dp(5);rule.bottomMargin=dp(12);screen.addView(separator,rule);
+        LinearLayout h=row();h.setPadding(dp(14),0,dp(14),0);screen.addView(h,new LinearLayout.LayoutParams(-1,dp(64)));
+        TextView heading=text("저장한 페이지",18,INK);heading.setTypeface(null,Typeface.BOLD);heading.setGravity(Gravity.CENTER);heading.setPadding(dp(8),0,dp(8),0);
+        heading.setSingleLine(true);heading.setEllipsize(TextUtils.TruncateAt.END);h.addView(heading,new LinearLayout.LayoutParams(0,-1,1));
         FrameLayout body=new FrameLayout(host);screen.addView(body,new LinearLayout.LayoutParams(-1,0,1));
-        ListView list=new ListView(host);list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));list.setDividerHeight(dp(8));
-        list.setSelector(android.R.color.transparent);list.setPadding(0,0,0,dp(4));list.setClipToPadding(false);list.setVerticalScrollBarEnabled(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        ListView list=new ListView(host);list.setDivider(new android.graphics.drawable.ColorDrawable(PANEL));list.setDividerHeight(dp(1));
+        list.setPadding(dp(12),0,dp(12),0);list.setClipToPadding(false);body.addView(list,new FrameLayout.LayoutParams(-1,-1));constrainReaderList(body,list,900);
         empty=text("저장한 페이지를 불러오는 중…",15,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(24),dp(24),dp(24));
         body.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         savedAdapter=new SavedAdapter();list.setAdapter(savedAdapter);list.setEmptyView(empty);
@@ -232,7 +227,7 @@ final class OfflinePages {
         @Override public long getItemId(int position){return position;}
         @Override public View getView(int index,View recycled,ViewGroup parent){
             OfflineArchive.Entry e=entries.get(index);boolean large=readableLayout(0).expanded;
-            LinearLayout r=row();r.setPadding(dp(10),dp(10),dp(4),dp(10));r.setMinimumHeight(dp(large?112:92));r.setBackground(PopupStyle.card(host));r.setClipToOutline(true);r.setForeground(PopupStyle.pressable(host,Color.TRANSPARENT,16));
+            LinearLayout r=row();r.setPadding(dp(4),dp(10),dp(2),dp(10));r.setMinimumHeight(dp(large?112:92));r.setBackgroundColor(BG);
             ImageView thumb=new ImageView(host);thumb.setBackground(rounded(PANEL,12));thumb.setClipToOutline(true);thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
             thumb.setPadding(dp(3),dp(3),dp(3),dp(3));Bitmap bitmap=BitmapFactory.decodeFile(archive.thumb(e).getAbsolutePath());
             if(bitmap!=null){thumb.setPadding(0,0,0,0);thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);thumb.setImageBitmap(bitmap);}else{thumb.setImageResource(android.R.drawable.ic_menu_view);thumb.setPadding(dp(13),dp(13),dp(13),dp(13));}
