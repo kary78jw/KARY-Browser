@@ -52,6 +52,7 @@ public class TabSessionBindingTest {
         check(TabSessionBinding.suspectDisplay(false,true,true));
         check(!TabSessionBinding.suspectDisplay(false,true,false));
         check(!TabSessionBinding.suspectDisplay(false,false,true));
+        testLinkedReturns();
         testPullGestures();
         testChromeScroll();
         testChromeMotion();
@@ -59,6 +60,23 @@ public class TabSessionBindingTest {
         testForegroundRecovery();
         testRestoreWatchdog();
         System.out.println("Tab session binding, pull-refresh, scroll chrome and foreground recovery checks passed");
+    }
+    private static void testLinkedReturns(){
+        Object source=new Object(),linked=new Object(),other=new Object(),nested=new Object();
+        List<Object> tabs=new ArrayList<>(Arrays.asList(source,other,linked,nested));
+        check(TabSessionBinding.closeTarget(tabs,linked,source)==source);
+        check(TabSessionBinding.moveTo(tabs,source,nested));
+        check(TabSessionBinding.closeTarget(tabs,linked,source)==source);
+        check(TabSessionBinding.closeTarget(tabs,nested,linked)==linked);
+        tabs.remove(source);check(TabSessionBinding.closeTarget(tabs,linked,source)==nested);
+        check(TabSessionBinding.closeTarget(Arrays.asList(other),other,null)==null);
+        check(TabSessionBinding.closeTarget(Arrays.asList(other,linked),other,null)==linked);
+        List<String> history=Arrays.asList("https://origin.test/a","https://origin.test/a","https://bridge.test/redirect","https://app.test/link");
+        check(TabSessionBinding.previousHistoryIndex(history,3,0,"https://origin.test/a")==0);
+        check(TabSessionBinding.previousHistoryIndex(history,3,-1,"https://origin.test/a")==1);
+        check(TabSessionBinding.previousHistoryIndex(history,3,2,"https://origin.test/a")==1);
+        check(TabSessionBinding.previousHistoryIndex(history,3,1,"https://elsewhere.test/")==-1);
+        check(TabSessionBinding.previousHistoryIndex(history,0,0,"https://origin.test/a")==-1);
     }
     private static void testPullGestures(){
         // Use the input result from the actual touched scroll chain, even when

@@ -19,6 +19,21 @@ final class TabSessionBinding {
         if(from<0||to<0||from==to)return false;
         tabs.add(to,tabs.remove(from));return true;
     }
+    // Close a linked tab in favor of its original live opener, regardless of
+    // tab-strip reordering. Independent tabs retain the existing adjacent rule.
+    static <T> T closeTarget(List<T> tabs,T closing,T opener){
+        int i=tabs.indexOf(closing);
+        if(i<0||tabs.size()<2)return null;
+        if(opener!=null&&opener!=closing&&tabs.contains(opener))return opener;
+        return tabs.get(i+1<tabs.size()?i+1:i-1);
+    }
+    // Use the exact captured history entry, never an unrelated neighboring URL.
+    static int previousHistoryIndex(List<String> entries,int current,int preferred,String source){
+        if(source==null||source.isEmpty()||current<=0||current>=entries.size())return -1;
+        if(preferred>=0&&preferred<current&&source.equals(entries.get(preferred)))return preferred;
+        for(int i=current-1;i>=0;i--)if(source.equals(entries.get(i)))return i;
+        return -1;
+    }
     // Uniform black/transparent frames may be a lost surface. Never treat a dark
     // page as a failure solely because of its color when no good prior image exists.
     static boolean nearlyBlack(int[] pixels){

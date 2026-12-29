@@ -98,6 +98,13 @@ public class MainActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private class Tab {
       final boolean privateMode;
+      Tab linkOpener; // RAM-only; independent tabs and restored tabs have no opener.
+      boolean ownLinkInteraction;
+      String appSourceUrl="";
+      int appSourceIndex=-1;
+      long appSourceAt=-1;
+      GeckoSession.SessionState appSourceState;
+      void clearAppSource(){appSourceUrl="";appSourceIndex=-1;appSourceAt=-1;appSourceState=null;}
       boolean secure;
       String secureOrigin="";
       long navigationGeneration;
@@ -109,10 +116,28 @@ public class MainActivity extends Activity {
       final BrowserRules.AppLinkGesture appLinkGesture=new BrowserRules.AppLinkGesture();
       GeckoSession.SessionState lastSessionState; // RAM only; never store form/session state on disk.
       boolean waitingRecoveryPage,verifyAfterLoad,wasOpened;
-      String url="",title="새 탭",mediaTitle="",pendingUrl=null,bridgeReturnUrl="";
+      String url="",title="새 탭",mediaTitle="",pendingUrl=null;
       boolean home=true,back=false,forward=false,playing=false,desktop=false,deferred=false;
       int progress=0,scrollY=0; MediaSession media; Bitmap thumbnail,siteIcon; String thumbnailUrl="",siteIconPage="",siteIconPng=""; int previewGeneration=0;
     }
+    // Keep the actual source session and history anchor in RAM while another app is foreground.
+    // Never terminate another app or inject a replacement intent into its task.
+    private final class LinkedAppReturn {
+      final Tab from,opener;
+      final String source;
+      final int sourceIndex;
+      final GeckoSession.SessionState sourceState;
+      boolean left,restoring;
+      long returnGeneration;
+      LinkedAppReturn(Tab t,long now){
+        from=t;opener=t.ownLinkInteraction?null:linkedOpener(t);
+        boolean recent=t.appSourceAt>=0&&now>=t.appSourceAt&&now-t.appSourceAt<=20000L;
+        source=recent&&BrowserRules.webUrl(t.appSourceUrl)?t.appSourceUrl:t.url;
+        sourceIndex=recent?t.appSourceIndex:-1;
+        sourceState=recent?t.appSourceState:null;
+      }
+    }
+    private LinkedAppReturn linkedAppReturn;
     @Override public void onCreate(Bundle state){
       super.onCreate(state);
       prefs=getSharedPreferences("browser",MODE_PRIVATE);
@@ -736,9 +761,11 @@ public class MainActivity extends Activity {
             if(appLinkForeground(t,s)){
               long now=SystemClock.uptimeMillis();
               String origin=appLinkOrigin(t,r.triggerUri);
+              if(r.hasUserGesture&&!r.isRedirect&&!r.isDirectNavigation&&BrowserRules.bridgeHost(t.url).isEmpty())
+                rememberFreshAppSource(t,now);
               if(t.appLinkGesture.allowWeb(u,origin,r.hasUserGesture,r.isRedirect,now)){
                 if(!BrowserRules.bridgeHost(u).isEmpty()&&BrowserRules.bridgeHost(t.url).isEmpty())
-                  t.bridgeReturnUrl=BrowserRules.webUrl(t.url)?t.url:"";
+                  rememberFreshAppSource(t,now);
                 if(tryOpenVerifiedAppLink(t,u,now)||tryOpenTossOneLink(t,u,now))return GeckoResult.fromValue(AllowOrDeny.DENY);
                 if(r.target==GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)t.appLinkGesture.rememberNewWindow(u,now);
               }
@@ -780,12 +807,16 @@ public class MainActivity extends Activity {
         @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String url){
           if(BrowserRules.externalLink(url)){requestAppLink(t,s,url,false,null);return null;}
           if(!liveTab(t)||tabs.size()>=12||!BrowserRules.webUrl(url))return null;
-          Tab child=createTab(false,false,t.privateMode);child.home=false;child.url=url;
+          Tab child=createTab(false,false,t.privateMode);child.home=false;child.url=url;child.linkOpener=t;
           if(appLinkForeground(t,s))t.appLinkGesture.transferTo(child.appLinkGesture,url,SystemClock.uptimeMillis());
           handler.post(()->{if(liveTab(child))select(child);});return GeckoResult.fromValue(child.session);
         }
       });
       t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
+        @Override public void onCloseRequest(GeckoSession s){
+          // A linked popup may close itself; never let ordinary pages close unrelated tabs.
+          if(liveTab(t)&&linkedOpener(t)!=null)handler.post(()->{if(liveTab(t))closeTab(t);});
+        }
         @Override public void onTitleChange(GeckoSession s,String value){if(liveTab(t)&&!t.recovery.lost()&&!t.waitingRecoveryPage&&value!=null&&!value.isEmpty()){t.title=value;persistTabs();}}
         @Override public void onFullScreen(GeckoSession s,boolean full){if(liveTab(t)&&t==active)setFull(full);}
         @Override public void onExternalResponse(GeckoSession s,WebResponse response){browserFiles.download(response,()->liveTab(t)&&active==t&&foreground);}
@@ -856,22 +887,80 @@ public class MainActivity extends Activity {
       if(BrowserRules.tossHost(t.url))return trigger==null||BrowserRules.tossHost(trigger)?t.url:trigger;
       return trigger!=null&&!BrowserRules.tossHost(trigger)?trigger:t.url;
     }
+    private Tab linkedOpener(Tab t){
+      Tab p=t==null?null:t.linkOpener;
+      return p!=null&&p!=t&&liveTab(p)&&p.privateMode==t.privateMode?p:null;
+    }
+    private void rememberAppSource(Tab t,long now){
+      if(!liveTab(t)||!BrowserRules.webUrl(t.url))return;
+      t.appSourceUrl=t.url;t.appSourceAt=now;
+      t.appSourceState=stateMatchesUrl(t.lastSessionState,t.url)?t.lastSessionState:null;
+      t.appSourceIndex=t.appSourceState==null?-1:t.appSourceState.getCurrentIndex();
+    }
+    private void rememberFreshAppSource(Tab t,long now){
+      // A chain can keep reporting a user gesture across redirects. Do not
+      // replace its actual touch origin with an intermediate app-link page.
+      if(t.appSourceAt<0||now<t.appSourceAt||now-t.appSourceAt>20000L)rememberAppSource(t,now);
+    }
+    private void startLinkedApp(Tab t,Intent target,long now){
+      LinkedAppReturn previous=linkedAppReturn;
+      LinkedAppReturn pending=new LinkedAppReturn(t,now);
+      linkedAppReturn=pending;
+      try{
+        // Standard Activity launch keeps the caller beneath the destination whenever
+        // the destination's own launchMode permits it. Keep the verified-link flags.
+        startActivity(target);
+      }catch(RuntimeException e){if(linkedAppReturn==pending)linkedAppReturn=previous;throw e;}
+      t.clearAppSource();
+    }
     private boolean tryOpenVerifiedAppLink(Tab t,String url,long now){
       if(Build.VERSION.SDK_INT<30)return false;
       Intent target=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER|Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT);
+        .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER|Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT);
       try{
-        startActivity(target);t.appLinkGesture.launched(now);restoreBridgeSource(t);return true;
+        startLinkedApp(t,target,now);t.appLinkGesture.launched(now);return true;
       }catch(ActivityNotFoundException|SecurityException e){return false;}
     }
-    private void restoreBridgeSource(Tab t){
-      String source=t.bridgeReturnUrl;t.bridgeReturnUrl="";
+    // Called after the destination app actually took focus and KARY regained it.
+    private boolean restoreLinkedAppReturn(){
+      LinkedAppReturn r=linkedAppReturn;
+      if(r==null||!r.left||r.restoring)return false;
+      if(!liveTab(r.from)||active!=r.from){linkedAppReturn=null;return false;}
+      if(r.opener!=null&&linkedOpener(r.from)==r.opener){
+        linkedAppReturn=null;closeTab(r.from);return true;
+      }
+      r.restoring=true;r.returnGeneration=r.from.navigationGeneration;
+      finishLinkedAppReturn(r,0);return false;
+    }
+    private void finishLinkedAppReturn(LinkedAppReturn r,int attempt){
+      if(linkedAppReturn!=r)return;
+      Tab t=r.from;
+      if(!foregroundReady()||!liveTab(t)||active!=t||!t.session.isOpen()
+         ||t.navigationGeneration!=r.returnGeneration||!BrowserRules.webUrl(r.source)){
+        linkedAppReturn=null;return;
+      }
+      if(r.source.equals(t.url)){linkedAppReturn=null;return;}
       GeckoSession.SessionState state=t.lastSessionState;
-      // Only step back over an actual bridge entry with the exact recorded source.
-      if(source.isEmpty()||BrowserRules.bridgeHost(t.url).isEmpty()||!t.back||!stateMatchesUrl(state,t.url))return;
+      if(stateMatchesUrl(state,t.url)){
+        try{
+          ArrayList<String> entries=new ArrayList<>();
+          int current=state.getCurrentIndex();
+          for(int i=0;i<=current;i++)entries.add(state.get(i).getUri());
+          int index=TabSessionBinding.previousHistoryIndex(entries,current,r.sourceIndex,r.source);
+          if(index>=0){
+            t.dnsAttempt.complete();t.session.gotoHistoryIndex(index);linkedAppReturn=null;return;
+          }
+        }catch(RuntimeException ignored){}
+      }
+      // The session-state callback can lag a redirect. Retry without reloading first.
+      if(attempt<3){handler.postDelayed(()->finishLinkedAppReturn(r,attempt+1),250L);return;}
+      linkedAppReturn=null;
+      // A redirect can replace the origin in history. Restore only the actual
+      // previously captured document; a normal back operation never reloads it.
       try{
-        int current=state.getCurrentIndex();
-        if(current>0&&source.equals(state.get(current-1).getUri()))t.session.goBack();
+        t.dnsAttempt.complete();
+        if(stateMatchesUrl(r.sourceState,r.source))t.session.restoreState(r.sourceState);
+        else t.session.loadUri(r.source);
       }catch(RuntimeException ignored){}
     }
     private static final String TOSS_PACKAGE="viva.republica.toss";
@@ -879,8 +968,8 @@ public class MainActivity extends Activity {
       String destination=BrowserRules.tossOneLinkDestination(url);
       if(destination.isEmpty())return false;
       Intent target=new Intent(Intent.ACTION_VIEW,Uri.parse(destination)).addCategory(Intent.CATEGORY_BROWSABLE)
-        .setPackage(TOSS_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-      try{startActivity(target);t.appLinkGesture.launched(now);restoreBridgeSource(t);return true;}
+        .setPackage(TOSS_PACKAGE);
+      try{startLinkedApp(t,target,now);t.appLinkGesture.launched(now);return true;}
       catch(ActivityNotFoundException|SecurityException e){return false;}
     }
     private void requestAppLink(Tab t,GeckoSession session,String url,boolean userGesture,String trigger){
@@ -899,7 +988,7 @@ public class MainActivity extends Activity {
         }
         if(BrowserRules.tossScheme(target.getDataString())){
           if(target.getPackage()!=null&&!TOSS_PACKAGE.equals(target.getPackage()))return;
-          target.setPackage(TOSS_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+          target.setPackage(TOSS_PACKAGE);
         }
       }catch(RuntimeException|java.net.URISyntaxException e){return;}
       // GeckoView navigation delegates are @UiThread. Dispatch here, before
@@ -907,8 +996,10 @@ public class MainActivity extends Activity {
       // Only the sanitized data may authorize a delayed native handoff.
       String data=target.getDataString();
       String gateUri=BrowserRules.externalLink(data)?data:url;
-      if(!t.appLinkGesture.claim(gateUri,appLinkOrigin(t,trigger),userGesture,SystemClock.uptimeMillis()))return;
-      try{startActivity(target);restoreBridgeSource(t);}
+      long now=SystemClock.uptimeMillis();
+      if(!t.appLinkGesture.claim(gateUri,appLinkOrigin(t,trigger),userGesture,now))return;
+      if(userGesture&&BrowserRules.bridgeHost(t.url).isEmpty())rememberFreshAppSource(t,now);
+      try{startLinkedApp(t,target,now);}
       catch(ActivityNotFoundException e){toast("연결할 앱이 설치되어 있지 않습니다.");}
       catch(SecurityException e){toast("안전하게 연결할 수 없는 앱 주소입니다.");}
     }
@@ -1257,6 +1348,8 @@ public class MainActivity extends Activity {
         observeChromeGesture(this,e);
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
+          // A new explicit interaction takes precedence over a deferred app-return restore.
+          if(linkedAppReturn!=null&&linkedAppReturn.restoring&&linkedAppReturn.from==active)linkedAppReturn=null;
           beginChromeTap(e);
           appTap=e.getPointerCount()==1;tapX=e.getRawX();tapY=e.getRawY();tapStarted=SystemClock.uptimeMillis();
           cancelPull();
@@ -1285,7 +1378,9 @@ public class MainActivity extends Activity {
            ||Math.abs(e.getRawX()-tapX)>tapSlop||Math.abs(e.getRawY()-tapY)>tapSlop)appTap=false;
         if(action==MotionEvent.ACTION_UP){
           long now=SystemClock.uptimeMillis();
-          if(appTap&&now-tapStarted<=700L&&this==gecko&&foregroundReady()&&liveTab(active)&&getSession()==active.session)active.appLinkGesture.tapped(now,active.url);
+          if(appTap&&now-tapStarted<=700L&&this==gecko&&foregroundReady()&&liveTab(active)&&getSession()==active.session){
+            active.ownLinkInteraction=true;rememberAppSource(active,now);active.appLinkGesture.tapped(now,active.url);
+          }
           appTap=false;
         }
         TabSessionBinding.PullGesture g=pull;
@@ -1570,16 +1665,19 @@ public class MainActivity extends Activity {
     private boolean openSavedOnline(String url){
       if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false)||!BrowserRules.webUrl(url))return false;
       if(tabs.size()>=12){toast("최대 12개 탭입니다. 기존 탭을 닫은 후 다시 시도해 주세요.");return false;}
+      final Tab opener=active;
       handler.post(()->{
         if(closing||clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;
         if(tabs.size()>=12){toast("최대 12개 탭입니다.");return;}
         Tab t=createTab(true,false,active!=null&&active.privateMode);
+        if(liveTab(opener)&&opener.privateMode==t.privateMode)t.linkOpener=opener;
         t.home=false;t.url=url;t.title=url;t.progress=1;
         select(t);go(url);
       });
       return true;
     }
     private void go(String url){if(!BrowserRules.webUrl(url)||active==null||!liveTab(active)||prefs.getBoolean(RESET_PENDING,false))return;Tab t=active;
+      t.clearAppSource();if(linkedAppReturn!=null&&linkedAppReturn.from==t)linkedAppReturn=null;
       if(t.recovery.lost()||(!t.deferred&&t.wasOpened&&!t.session.isOpen())){
         t.home=false;t.deferred=false;t.url=url;t.title=BrowserRules.siteName(url,"");t.pendingUrl=url;t.lastSessionState=null;
         if(!t.recovery.lost())onTabEngineLost(t,t.session);
@@ -1599,7 +1697,17 @@ public class MainActivity extends Activity {
       }catch(Exception e){return false;}
     }
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||active.recovery.lost()||!isHomePage(active))go(homeUrl);}
-    private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;resetScrollChrome();if(!active.home&&active.back&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
+    private boolean backPage(){
+      if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}
+      if(active==null)return false;resetScrollChrome();
+      if(linkedAppReturn!=null&&linkedAppReturn.from==active)linkedAppReturn=null;
+      active.clearAppSource();
+      // A link-created window belongs to its opener, not to the global tab order.
+      // Back closes that window even if its landing page added redirect history.
+      if(linkedOpener(active)!=null){closeTab(active);return true;}
+      if(!active.home&&active.back&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goBack();return true;}
+      if(!isHomePage(active)){home();return true;}return false;
+    }
     private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;resetScrollChrome();if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
     private boolean verifiedConnection(Tab t){
       return t!=null&&!t.home&&!t.deferred&&!t.recovery.lost()&&!t.waitingRecoveryPage
@@ -1621,7 +1729,7 @@ public class MainActivity extends Activity {
       if(editing)address.selectAll();else address.scrollTo(0,0);
     }
     private void refreshTabletTabs(){if(tabletTabStrip!=null&&!closing)tabletTabStrip.update(responsive,fullscreen||clearingBrowsingData,tabs,active);}
-    private void sync(){refreshTabletTabs();if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
+    private void sync(){refreshTabletTabs();if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(linkedOpener(active)!=null||active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
     private void captureTabPreview(Tab t){
       if(closing||t==null||t!=active||t.home||t.deferred||t.recovery.lost()||t.waitingRecoveryPage||gecko==null||gecko.getSession()!=t.session||!gecko.isAttachedToWindow())return;
       String url=t.url;int generation=++t.previewGeneration;final PullRefreshView source=gecko;
@@ -1790,6 +1898,12 @@ public class MainActivity extends Activity {
     }
     private void closeTab(Tab t){
       int index=tabs.indexOf(t);if(index<0)return;boolean wasActive=t==active;
+      Tab opener=linkedOpener(t);
+      Tab next=TabSessionBinding.closeTarget(tabs,t,opener);
+      if(linkedAppReturn!=null&&linkedAppReturn.from==t)linkedAppReturn=null;
+      // If an intermediate opener closes, its children return to the nearest live ancestor.
+      for(Tab child:tabs)if(child.linkOpener==t)child.linkOpener=opener;
+      t.linkOpener=null;t.clearAppSource();
       if(wasActive){
         if(fullscreen){if(t.session.isOpen())t.session.exitFullScreen();setFull(false);}
         if(t.session.isOpen())runtime.getWebExtensionController().setTabActive(t.session,false);
@@ -1799,7 +1913,7 @@ public class MainActivity extends Activity {
       offlineCapture.forget(t.session);if(t.media!=null)t.media.stop();clearMedia(t);tabs.remove(t);t.thumbnail=null;t.siteIcon=null;t.siteIconPage="";t.siteIconPng="";t.lastSessionState=null;t.previewGeneration++;
       if(t.session.isOpen())t.session.close();
       if(tabs.isEmpty())createTab(true,true);
-      else if(wasActive)select(tabs.get(Math.min(index,tabs.size()-1)));
+      else if(wasActive)select(liveTab(next)?next:tabs.get(Math.min(index,tabs.size()-1)));
       else sync();
       persistTabs();
     }
@@ -2339,12 +2453,13 @@ public class MainActivity extends Activity {
       PopupStyle.alert(this).setTitle(t.privateMode?"시크릿 탭":"연결 정보").setMessage((origin.isEmpty()?"":origin+"\n\n")+(verifiedConnection(t)?"HTTPS 연결이 암호화되었습니다. 사이트 자체의 신뢰성을 보증하지는 않습니다.":t.home?"방문 기록을 저장하지 않는 시크릿 탭입니다.":"보안 연결이 확인되지 않았습니다. 민감한 정보를 입력하지 마세요.")+(t.privateMode?"\n시크릿 탭은 앱 기록 및 세션 복원에서 제외됩니다.":"")).setPositiveButton("닫기",null).setNeutralButton("사이트 권한",(d,w)->sitePermissions.manage(origin)).show();
     }
     private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString())){linkedAppReturn=null;go(u.toString());}}
     private void restoreForegroundDisplay(){
       if(!foregroundReady())return;
       boolean returning=overviewReturn;
       finishOverviewReturn();
       boolean refreshDisplay=foregroundDisplay.take(foreground,hasWindowFocus(),tabsDialog!=null);
+      if(restoreLinkedAppReturn())return;
       if(!liveTab(active)||active.home||active.deferred||tabsDialog!=null)return;
       Tab t=active;
       if(t.recovery.lost()){recoverLostTab(t,false);return;}
@@ -2368,6 +2483,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause(){
       if(address!=null)address.removeCallbacks(addressImeRequest);
+      if(linkedAppReturn!=null)linkedAppReturn.left=true;
       foregroundDisplay.pause();displayGeneration++;applyChromeVisibility();
       if(active!=null){active.restoreWatchdog.disarm();active.appLinkGesture.clear();}persistTabs();
       if(gecko!=null)gecko.resetPullVisual();scrollChrome.cancelGesture();
@@ -2375,6 +2491,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){
       super.onWindowFocusChanged(focused);
+      if(!focused&&linkedAppReturn!=null)linkedAppReturn.left=true;
       if(!focused&&address!=null)address.removeCallbacks(addressImeRequest);
       if(!focused&&gecko!=null){if(active!=null)active.restoreWatchdog.disarm();gecko.resetPullVisual();scrollChrome.cancelGesture();}
       if(focused&&!closing)handler.post(this::restoreForegroundDisplay);
