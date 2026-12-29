@@ -5,7 +5,7 @@
     <group android:pivotX="276" android:pivotY="276" android:scaleX="0.87" android:scaleY="0.87">
         <path android:fillColor="#79F0C7" android:pathData="M456,138 L456,274 Q456,337 420,391 L361,436 L343,405 L384,369 Q408,329 408,274 L408,186Z"/>
         <path android:fillColor="#79F0C7" android:pathData="M146,355 L173,382 L173,420 L146,394Z"/>
-        <path android:fillColor="#FFFFFF" android:pathData="M97,131 L276,74 Q280,73 284,75 L456,138 L312,283 L420,391 L361,436 L236,299 L236,423 L173,383 L173,184 L236,164 L236,272 L358,156 L276,127 L146,173 L146,394 Q97,343 97,277Z"/>
+        <path android:fillColor="#FFFFFF" android:pathData="M97,131 L276,74 Q280,73 284,75 L456,138 L312,283 L434,405 L375,450 L236,299 L236,423 L173,383 L173,184 L236,164 L236,272 L358,156 L276,127 L146,173 L146,394 Q97,343 97,277Z"/>
         <path android:fillColor="#79F0C7" android:pathData="M173,382 L276,448 L343,405 L361,436 L276,489 L173,420Z"/>
     </group>
 </vector>
