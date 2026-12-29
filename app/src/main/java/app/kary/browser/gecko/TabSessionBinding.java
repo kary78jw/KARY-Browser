@@ -112,6 +112,11 @@ final class TabSessionBinding {
         static int visiblePixels(int naturalPixels,float fraction){
             return Math.round(Math.max(0,naturalPixels)*clamp(fraction));
         }
+        // Gecko's zero clip already accounts for the maximum toolbar height.
+        // Hidden toolbar pixels are expressed as a non-positive displacement.
+        static int clampBottomClipping(int max,int clip){
+            return Math.max(-Math.max(0,max),Math.min(0,clip));
+        }
         static final class Geometry {
             final int topVisible,bottomVisible,topMargin,bottomMargin,dynamicToolbarMax,bottomClipping;
             final float topTranslation,bottomTranslation,pageTranslation;
@@ -125,9 +130,11 @@ final class TabSessionBinding {
                 topMargin=dynamicViewport?0:topVisible;bottomMargin=dynamicViewport?0:bottomVisible;
                 topTranslation=topShown-top;bottomTranslation=bottom-bottomShown;pageTranslation=dynamicViewport?topShown:0f;
                 dynamicToolbarMax=dynamicViewport?top+bottom:0;
-                // Translating the full surface down by topShown obscures that many
-                // extra pixels at its bottom, in addition to the bottom toolbar.
-                bottomClipping=dynamicViewport?Math.min(dynamicToolbarMax,Math.round(topShown+bottomShown)):0;
+                // Gecko already reserves dynamicToolbarMax at zero clipping.
+                // Reveal only the hidden pixels; positive clipping would double-count
+                // the visible bars and lift fixed web footers into the page.
+                bottomClipping=dynamicViewport?clampBottomClipping(dynamicToolbarMax,
+                    Math.round(topShown+bottomShown)-dynamicToolbarMax):0;
             }
         }
         static Geometry geometry(int top,int bottom,float fraction,boolean dynamicViewport){

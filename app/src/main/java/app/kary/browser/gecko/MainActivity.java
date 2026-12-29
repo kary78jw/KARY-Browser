@@ -239,8 +239,8 @@ public class MainActivity extends Activity {
       sizeChromeSlot(topChromeSlot,topPixels);sizeChromeSlot(bottomChromeSlot,bottomPixels);
       TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(topPixels,bottomPixels,chromeFraction,useDynamicWebViewport());
       // Keep a single full-height Gecko surface throughout normal browsing.
-      // Its bottom extends by the top translation as well as the visible bottom bar:
-      // report BOTH to Gecko so bottom-fixed checkout buttons follow the real visible edge.
+      // Gecko reserves the full toolbar maximum at zero clipping; negative clipping
+      // reveals the hidden toolbar pixels so fixed web footers follow the visible edge.
       // Do not resize the surface at the beginning or end of a toolbar animation.
       FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)content.getLayoutParams();
       if(p.topMargin!=g.topMargin||p.bottomMargin!=g.bottomMargin){
@@ -264,7 +264,7 @@ public class MainActivity extends Activity {
         setChromeFraction(target,false);return;
       }
       // A reversal starts at the currently rendered position, with no jump or
-      // additional viewport resize. The last frame commits the settled margins.
+      // additional viewport resize. The last frame settles the visual offsets.
       ValueAnimator animation=ValueAnimator.ofFloat(chromeFraction,target);
       chromeAnimator=animation;animation.setDuration(TabSessionBinding.ChromeMotion.durationMs(chromeFraction,target));
       animation.setInterpolator(new PathInterpolator(.22f,.61f,.36f,1f));
@@ -1140,7 +1140,8 @@ public class MainActivity extends Activity {
       private int generation;
       private float tapX,tapY;private long tapStarted;private boolean appTap;
       private final Runnable loadingTimeout=()->stopPullLoading(loadingTab);
-      private int configuredToolbarMax=-1,configuredBottomClip=-1;
+      private static final int UNCONFIGURED_CLIP=Integer.MIN_VALUE;
+      private int configuredToolbarMax=-1,configuredBottomClip=UNCONFIGURED_CLIP;
       PullRefreshView(){
         super(MainActivity.this);
         addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -1149,18 +1150,18 @@ public class MainActivity extends Activity {
           // Re-send the current clip after layout without restarting the animation.
           post(()->{
             if(closing||this!=gecko||!isAttachedToWindow())return;
+            configuredBottomClip=UNCONFIGURED_CLIP;
             applyChromeClipping(chromeMaxHeight,chromeBottomClip);
-            setVerticalClipping(chromeBottomClip);
           });
         });
       }
       void applyChromeClipping(int max,int clip){
-        max=Math.max(0,max);clip=Math.max(0,Math.min(max,clip));
+        max=Math.max(0,max);clip=TabSessionBinding.ChromeMotion.clampBottomClipping(max,clip);
         if(configuredToolbarMax!=max){
-          // GeckoView resets clipping to zero whenever the maximum height changes.
-          // Publish the maximum first, then the actual clipped height.
-          if(configuredBottomClip>max)setVerticalClipping(0);
-          setDynamicToolbarMaxHeight(max);configuredToolbarMax=max;configuredBottomClip=-1;
+          // Reset the old displacement before changing its allowed range.
+          // Then publish the new maximum and current hidden-height displacement.
+          if(configuredToolbarMax>=0)setVerticalClipping(0);
+          setDynamicToolbarMaxHeight(max);configuredToolbarMax=max;configuredBottomClip=UNCONFIGURED_CLIP;
         }
         if(configuredBottomClip!=clip){setVerticalClipping(clip);configuredBottomClip=clip;}
       }

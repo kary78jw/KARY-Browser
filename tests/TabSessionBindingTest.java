@@ -150,15 +150,15 @@ public class TabSessionBindingTest {
             check(g.topVisible==Math.round(60*f)&&g.bottomVisible==Math.round(56*f));
             check(Math.abs(g.topTranslation+60*(1-f))<.001f);
             check(Math.abs(g.bottomTranslation-56*(1-f))<.001f);
-            check(g.dynamicToolbarMax==116&&g.bottomClipping>=0&&g.bottomClipping<=116);
-            // A fixed-bottom web element must remain above the visible toolbar,
-            // independent of the address bar's simultaneous translation.
-            check(Math.abs(g.pageTranslation-g.bottomClipping+56*f)<=.501f);
+            check(g.dynamicToolbarMax==116&&g.bottomClipping>=-116&&g.bottomClipping<=0);
+            // Gecko reserves the maximum at zero clip. A fixed web footer's
+            // screen edge includes the page translation and this baseline.
+            check(Math.abs(g.pageTranslation-g.dynamicToolbarMax-g.bottomClipping+56*f)<=.501f);
         }
         TabSessionBinding.ChromeMotion.Geometry shown=TabSessionBinding.ChromeMotion.geometry(60,56,1f,true);
-        check(shown.topMargin==0&&shown.bottomMargin==0&&shown.pageTranslation==60&&shown.bottomClipping==116);
+        check(shown.topMargin==0&&shown.bottomMargin==0&&shown.pageTranslation==60&&shown.bottomClipping==0);
         TabSessionBinding.ChromeMotion.Geometry hidden=TabSessionBinding.ChromeMotion.geometry(60,56,0f,true);
-        check(hidden.topMargin==0&&hidden.bottomMargin==0&&hidden.pageTranslation==0&&hidden.bottomClipping==0);
+        check(hidden.topMargin==0&&hidden.bottomMargin==0&&hidden.pageTranslation==0&&hidden.bottomClipping==-116);
         check(shown.dynamicToolbarMax==hidden.dynamicToolbarMax);
         TabSessionBinding.ChromeMotion.Geometry staticShown=TabSessionBinding.ChromeMotion.geometry(60,56,1f,false);
         check(staticShown.topMargin==60&&staticShown.bottomMargin==56&&staticShown.pageTranslation==0);
@@ -169,16 +169,25 @@ public class TabSessionBindingTest {
         check(tablet.topVisible==36&&tablet.bottomVisible==0&&tablet.pageTranslation==36);
         check(shown.topTranslation==0&&shown.bottomTranslation==0);
         check(hidden.topTranslation==-60&&hidden.bottomTranslation==56);
-        check(tablet.bottomTranslation==0&&tablet.bottomClipping==36&&tablet.dynamicToolbarMax==72);
+        check(tablet.bottomTranslation==0&&tablet.bottomClipping==-36&&tablet.dynamicToolbarMax==72);
         // Phone and tablet sizes at different pixel densities and reversed motion.
-        for(int[] sizes:new int[][]{{60,60},{180,180},{50,0},{150,0}}){
+        for(int[] sizes:new int[][]{{60,60},{180,180},{50,0},{150,0},{113,121},{65,0},{0,59},{0,0}}){
             for(int i=100;i>=0;i--){
                 float f=i/100f;
                 TabSessionBinding.ChromeMotion.Geometry g=TabSessionBinding.ChromeMotion.geometry(sizes[0],sizes[1],f,true);
                 check(g.topMargin==0&&g.bottomMargin==0&&g.dynamicToolbarMax==sizes[0]+sizes[1]);
-                check(Math.abs(g.pageTranslation-g.bottomClipping+sizes[1]*f)<=.501f);
+                check(g.bottomClipping>=-g.dynamicToolbarMax&&g.bottomClipping<=0);
+                check(Math.abs(g.pageTranslation-g.dynamicToolbarMax-g.bottomClipping+sizes[1]*f)<=.501f);
             }
         }
+        // Native Gecko's allowed clipping interval includes -1; it must not be
+        // mistaken for an unconfigured clip or clamped back to zero.
+        check(TabSessionBinding.ChromeMotion.clampBottomClipping(116,7)==0);
+        check(TabSessionBinding.ChromeMotion.clampBottomClipping(116,-1)==-1);
+        check(TabSessionBinding.ChromeMotion.clampBottomClipping(116,-117)==-116);
+        check(TabSessionBinding.ChromeMotion.clampBottomClipping(0,-7)==0);
+        // Regression: near-rest movement exposes only one pixel, never a full bar.
+        check(TabSessionBinding.ChromeMotion.geometry(60,56,115f/116f,true).bottomClipping==-1);
         // Subpixel motion must not stick at rounded-pixel boundaries.
         TabSessionBinding.ChromeMotion.Geometry a=TabSessionBinding.ChromeMotion.geometry(60,60,.501f,true);
         TabSessionBinding.ChromeMotion.Geometry b=TabSessionBinding.ChromeMotion.geometry(60,60,.502f,true);
