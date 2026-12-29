@@ -1,12 +1,12 @@
 {
-  "versionName": "2.0.21",
-  "versionCode": 22,
-  "request": "Owner-requested ARM64 build on develop",
+  "versionName": "2.0.22",
+  "versionCode": 23,
+  "request": "Owner-requested official ARM64 release on main",
   "changes": [
-    "Reconnect live Gecko displays on foreground return without navigation",
-    "Recover killed tabs with bounded session-state or URL fallback; prevent stale retries",
-    "Persist selected tabs across Activity recreation without replaying an old deep link",
-    "Preserve UI, settings, engine and original signing key"
+    "Smooth address and navigation bar hide/show transitions with stable Gecko viewport",
+    "Refined secondary popups and removed redundant close buttons",
+    "Open user-initiated Android app links without confirmation or replacing the current webpage",
+    "Preserve original signing certificate and update channel"
   ],
   "attempt": 1
 }
