@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private SecureDnsPolicy dnsPolicy;
     private SitePermissions sitePermissions;
     private BrowserFiles browserFiles;
-    private TextView securityIndicator;
+    private ConnectionControl securityIndicator;
     private boolean fullReset;
     private SelfUpdate updater;
     private OfflinePages offlinePages;
@@ -396,6 +396,53 @@ public class MainActivity extends Activity {
         canvas.drawArc(3.5f,3.5f,20.5f,20.5f,40f,285f,false,paint);canvas.drawPath(arrow,paint);canvas.restore();
       }
     }
+    // Rounded native connection-status artwork; the K shield remains the bookmark button.
+    // Draw in the same 24dp coordinate system as the refresh and navigation icons.
+    private final class ConnectionControl extends View {
+      private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+      private final Path shackle=new Path(),warning=new Path();
+      private PrivacyRules.ConnectionIcon state=PrivacyRules.ConnectionIcon.HIDDEN;
+      ConnectionControl(){
+        super(MainActivity.this);setFocusable(true);
+        setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1865ddc5),null,rounded(Color.WHITE,8)));
+        shackle.moveTo(7.5f,10);shackle.lineTo(7.5f,7.5f);
+        shackle.cubicTo(7.5f,1.5f,16.5f,1.5f,16.5f,7.5f);shackle.lineTo(16.5f,10);
+        warning.moveTo(10.2f,4.8f);warning.quadTo(12,1.6f,13.8f,4.8f);
+        warning.lineTo(21,17.7f);warning.quadTo(22.5f,20.5f,19.5f,20.5f);
+        warning.lineTo(4.5f,20.5f);warning.quadTo(1.5f,20.5f,3,17.7f);warning.close();
+      }
+      void showState(PrivacyRules.ConnectionIcon next){
+        if(state!=next){state=next;invalidate();}
+        int visibility=next==PrivacyRules.ConnectionIcon.HIDDEN?View.GONE:View.VISIBLE;
+        if(getVisibility()!=visibility)setVisibility(visibility);
+        boolean priv=next.privateMode(),secure=next.secure();
+        setContentDescription((priv?"시크릿 탭 · ":"")+(secure?"HTTPS 보안 연결":next==PrivacyRules.ConnectionIcon.PRIVATE_ONLY?"연결 정보":"보안 연결 미확인 · 연결 정보"));
+      }
+      @Override protected void onDraw(Canvas c){
+        super.onDraw(c);if(state==PrivacyRules.ConnectionIcon.HIDDEN)return;
+        c.save();float size=dp(ADDRESS_ICON_SIZE);
+        c.translate((getWidth()-size)/2f,(getHeight()-size)/2f);c.scale(size/24f,size/24f);
+        paint.setColor(state.privateMode()?0xff725b9b:state.secure()?MINT_INK:0xffa35b25);
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.1f);
+        paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+        if(state==PrivacyRules.ConnectionIcon.PRIVATE_ONLY){
+          c.drawCircle(12,12,7.5f,paint);paint.setStyle(Paint.Style.FILL);c.drawCircle(12,12,2.6f,paint);
+        }else{
+          if(state.secure()){
+            c.drawPath(shackle,paint);c.drawRoundRect(4.5f,10,19.5f,21,2.7f,2.7f,paint);
+            c.drawLine(12,14.3f,12,17.2f,paint);
+          }else{
+            c.drawPath(warning,paint);c.drawLine(12,10,12,14,paint);
+            paint.setStyle(Paint.Style.FILL);c.drawCircle(12,17.1f,1.1f,paint);
+          }
+          // Small separate private-mode marker: color alone never distinguishes security states.
+          if(state.privateMode()){
+            paint.setStyle(Paint.Style.FILL);c.drawCircle(20.4f,4.2f,1.65f,paint);
+          }
+        }
+        c.restore();
+      }
+    }
     // Share the original Shield K geometry between bookmark and refresh controls,
     // without the launcher icon's dark background.
     private static final class ShieldArtwork {
@@ -467,7 +514,7 @@ public class MainActivity extends Activity {
       // A tap also covers an already-focused editor after the user dismisses the IME.
       // Leave native EditText touch/selection, long press and accessibility behavior intact.
       address.setOnClickListener(v->openAddressKeyboard());presentAddress(false);
-      securityIndicator=text("!",14,MUTED);securityIndicator.setVisibility(View.GONE);securityIndicator.setOnClickListener(v->showConnectionInfo());
+      securityIndicator=new ConnectionControl();securityIndicator.showState(PrivacyRules.ConnectionIcon.HIDDEN);securityIndicator.setOnClickListener(v->showConnectionInfo());
       field.addView(securityIndicator,new LinearLayout.LayoutParams(dp(35),-1));
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
@@ -1566,15 +1613,16 @@ public class MainActivity extends Activity {
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||active.recovery.lost()||!isHomePage(active))go(homeUrl);}
     private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;resetScrollChrome();if(!active.home&&active.back&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
     private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;resetScrollChrome();if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
+    private boolean verifiedConnection(Tab t){
+      return t!=null&&!t.home&&!t.deferred&&!t.recovery.lost()&&!t.waitingRecoveryPage
+        &&t.pendingUrl==null&&t.session.isOpen()&&t.secure&&PrivacyRules.sameSecureOrigin(t.url,t.secureOrigin);
+    }
     private void presentAddress(boolean editing){
       if(address==null)return;
       if(securityIndicator!=null){
         boolean web=active!=null&&!active.home&&BrowserRules.webUrl(active.url);
         boolean priv=active!=null&&active.privateMode;
-        securityIndicator.setVisibility(!editing&&(web||priv)?View.VISIBLE:View.GONE);
-        securityIndicator.setText(priv?(web?(active.secure?"◉✓":"◉!"):"◉"):web&&active.secure?"✓":"!");
-        securityIndicator.setTextColor(priv?0xff725b9b:web&&active.secure?MINT_INK:0xffa35b25);
-        securityIndicator.setContentDescription((priv?"시크릿 탭 · ":"")+(web&&active.secure?"보안 연결":"연결 정보"));
+        securityIndicator.showState(PrivacyRules.connectionIcon(editing,web,verifiedConnection(active),priv));
       }
       String url=active==null||active.home?"":active.url;
       address.setGravity(editing?Gravity.START|Gravity.CENTER_VERTICAL:Gravity.CENTER);
@@ -2300,7 +2348,7 @@ public class MainActivity extends Activity {
     private void settingsAction(LinearLayout group,String name,Runnable action){TextView v=sheetText(name,15,INK);v.setPadding(dp(14),0,dp(14),0);group.addView(v,new LinearLayout.LayoutParams(-1,dp(54)));v.setOnClickListener(w->action.run());}
     private void showConnectionInfo(){
       Tab t=active;if(t==null)return;String origin=PrivacyRules.origin(t.url);
-      PopupStyle.alert(this).setTitle(t.privateMode?"시크릿 탭":"연결 정보").setMessage((origin.isEmpty()?"":origin+"\n\n")+(t.secure?"HTTPS 보안 연결이 확인되었습니다.":t.home?"방문 기록을 저장하지 않는 시크릿 탭입니다.":"보안 연결이 확인되지 않았습니다. 민감한 정보를 입력하지 마세요.")+(t.privateMode?"\n시크릿 탭은 앱 기록 및 세션 복원에서 제외됩니다.":"")).setPositiveButton("닫기",null).setNeutralButton("사이트 권한",(d,w)->sitePermissions.manage(origin)).show();
+      PopupStyle.alert(this).setTitle(t.privateMode?"시크릿 탭":"연결 정보").setMessage((origin.isEmpty()?"":origin+"\n\n")+(verifiedConnection(t)?"HTTPS 연결이 암호화되었습니다. 사이트 자체의 신뢰성을 보증하지는 않습니다.":t.home?"방문 기록을 저장하지 않는 시크릿 탭입니다.":"보안 연결이 확인되지 않았습니다. 민감한 정보를 입력하지 마세요.")+(t.privateMode?"\n시크릿 탭은 앱 기록 및 세션 복원에서 제외됩니다.":"")).setPositiveButton("닫기",null).setNeutralButton("사이트 권한",(d,w)->sitePermissions.manage(origin)).show();
     }
     private void toast(String s){if(!closing)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}

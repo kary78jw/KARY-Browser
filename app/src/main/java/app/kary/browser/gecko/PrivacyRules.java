@@ -24,6 +24,18 @@ final class PrivacyRules {
     static boolean sameSecureOrigin(String page,String request){
         String origin=origin(page);return origin.startsWith("https://")&&origin.equals(origin(request));
     }
+    enum ConnectionIcon {
+        HIDDEN,LOCK,WARNING,PRIVATE_ONLY,PRIVATE_LOCK,PRIVATE_WARNING;
+        boolean privateMode(){return this==PRIVATE_ONLY||this==PRIVATE_LOCK||this==PRIVATE_WARNING;}
+        boolean secure(){return this==LOCK||this==PRIVATE_LOCK;}
+    }
+    // An icon describes verified transport security, not the reputation of the site.
+    static ConnectionIcon connectionIcon(boolean editing,boolean web,boolean verified,boolean privateMode){
+        if(editing||(!web&&!privateMode))return ConnectionIcon.HIDDEN;
+        if(!web)return ConnectionIcon.PRIVATE_ONLY;
+        if(verified)return privateMode?ConnectionIcon.PRIVATE_LOCK:ConnectionIcon.LOCK;
+        return privateMode?ConnectionIcon.PRIVATE_WARNING:ConnectionIcon.WARNING;
+    }
     static String header(Map<String,String> headers,String name){
         if(headers!=null)for(Map.Entry<String,String> h:headers.entrySet())if(name.equalsIgnoreCase(h.getKey()))return h.getValue()==null?"":h.getValue();
         return "";
