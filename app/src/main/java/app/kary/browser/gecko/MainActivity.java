@@ -70,7 +70,8 @@ public class MainActivity extends Activity {
     private final Set<Dialog> responsiveSheets=Collections.newSetFromMap(new WeakHashMap<Dialog,Boolean>());
     private final Runnable resizeUi=this::refreshResponsiveLayout;
     private FrameLayout content;
-    private GeckoView gecko;
+    private PullRefreshView gecko;
+    private PullRefreshIndicator pullIndicator;
     private View homePanel;
     private EditText address,homeSearch;
     private View shield;
@@ -299,6 +300,7 @@ public class MainActivity extends Activity {
       progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
       content=new FrameLayout(this);content.setBackgroundColor(BG);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
       gecko=new PullRefreshView();applyAndroidAutofill(prefs.getBoolean(ANDROID_AUTOFILL,true));gecko.setVisibility(View.INVISIBLE);content.addView(gecko,new FrameLayout.LayoutParams(-1,-1));
+      pullIndicator=new PullRefreshIndicator();content.addView(pullIndicator,new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
       bottom=row();bottom.setPadding(dp(5),0,dp(5),0);bottom.setBackgroundColor(BG);bottom.setElevation(dp(3));root.addView(bottom,new LinearLayout.LayoutParams(-1,dp(60)));
       back=navButton("back","뒤로",()->backPage());forward=navButton("forward","앞으로",()->{if(active!=null&&active.forward){active.dnsAttempt.complete();active.session.goForward();}});
       homeButton=navButton("home","홈",()->home());tabsButton=navButton("tabs","탭 목록",()->showTabs());tabsButton.setText("1");tabsButton.setOnLongClickListener(v->{hideKey();if(tabs.size()<12){v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);createTab(true,true);}else toast("최대 12개 탭");return true;});menuButton=navButton("menu","메뉴",()->menu());
@@ -464,12 +466,12 @@ public class MainActivity extends Activity {
         @Override public void onCrash(GeckoSession s){if(!liveTab(t))return;toast("페이지 엔진이 종료되었습니다. 새 탭에서 다시 열어 주세요.");handler.post(()->closeTab(t));}
       });
       t.session.setScrollDelegate(new GeckoSession.ScrollDelegate(){
-        @Override public void onScrollChanged(GeckoSession s,int x,int y){if(liveTab(t))t.scrollY=y;}
+        @Override public void onScrollChanged(GeckoSession s,int x,int y){if(liveTab(t)){t.scrollY=y;if(t==active&&y>0&&gecko!=null)gecko.cancelPull();}}
       });
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
-        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active)displayGeneration++;t.scrollY=0;t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
+        @Override public void onPageStart(GeckoSession s,String u){if(!liveTab(t))return;if(t==active){displayGeneration++;gecko.cancelPull();}t.scrollY=0;t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();}
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t))return;t.progress=p;sync();}
-        @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;if(success)t.dnsAttempt.complete();if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
+        @Override public void onPageStop(GeckoSession s,boolean success){if(!liveTab(t))return;t.progress=100;gecko.stopPullLoading(t);if(success)t.dnsAttempt.complete();if(success&&!t.home&&BrowserRules.webUrl(t.url)){record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);}sync();}
       });
       t.session.setMediaSessionDelegate(new MediaSession.Delegate(){
         @Override public void onActivated(GeckoSession s,MediaSession m){if(liveTab(t))t.media=m;}
@@ -585,36 +587,99 @@ public class MainActivity extends Activity {
       if(t!=active)select(t);
       if(t.deferred)openDeferred(t);
     }
-    private void reloadTab(Tab t,boolean loadedWebOnly){
-      if(!liveTab(t)||t!=active||t.home||prefs.getBoolean(RESET_PENDING,false))return;
-      if(t.deferred){openDeferred(t);return;}
-      if(t.pendingUrl!=null||!t.session.isOpen()||gecko.getSession()!=t.session)return;
-      if(loadedWebOnly&&(!BrowserRules.webUrl(t.url)||t.progress<100))return;
+    private boolean reloadTab(Tab t,boolean loadedWebOnly){
+      if(!liveTab(t)||t!=active||t.home||prefs.getBoolean(RESET_PENDING,false))return false;
+      if(t.deferred){openDeferred(t);return false;}
+      if(t.pendingUrl!=null||!t.session.isOpen()||gecko.getSession()!=t.session)return false;
+      if(loadedWebOnly&&(!BrowserRules.webUrl(t.url)||t.progress<100))return false;
       // Mark the load before calling Gecko to prevent repeated taps from queuing a second reload.
       int previous=t.progress;
-      try{t.dnsAttempt.begin(t.url,dnsPolicy.active,false);t.progress=1;displayGeneration++;sync();t.session.reload();}
-      catch(RuntimeException e){t.progress=previous;sync();toast("새로고침할 수 없습니다.");}
+      try{t.dnsAttempt.begin(t.url,dnsPolicy.active,false);t.progress=1;displayGeneration++;sync();t.session.reload();return true;}
+      catch(RuntimeException e){t.progress=previous;sync();toast("새로고침할 수 없습니다.");return false;}
     }
     private boolean canPullRefresh(Tab t){
       return liveTab(t)&&t==active&&!t.home&&!t.deferred&&t.pendingUrl==null&&t.progress>=100
         &&t.scrollY<=0&&!fullscreen&&foreground&&hasWindowFocus()&&!prefs.getBoolean(RESET_PENDING,false)
         &&BrowserRules.webUrl(t.url)&&t.session.isOpen()&&gecko.getSession()==t.session;
     }
+    // A transient, non-interactive badge above the page: progress follows the
+    // pull distance, then the mint arrow rotates while Gecko is reloading.
+    private final class PullRefreshIndicator extends View {
+      private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+      private final RectF ring=new RectF(11,11,33,33);
+      private final Path arrow=new Path();
+      private float fraction;
+      private boolean spinning;
+      private long spinStart;
+      PullRefreshIndicator(){
+        super(MainActivity.this);
+        setBackground(rounded(BG,22));setClipToOutline(true);setElevation(dp(4));
+        setClickable(false);setFocusable(false);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setVisibility(View.GONE);
+      }
+      void showPull(float value){
+        if(value<=0){hide();return;}
+        spinning=false;fraction=Math.min(1f,value);
+        setTranslationY(dp(4)+dp(16)*fraction);setAlpha(.5f+.5f*fraction);
+        float scale=.78f+.22f*fraction;setScaleX(scale);setScaleY(scale);
+        setVisibility(View.VISIBLE);invalidate();
+      }
+      void showLoading(){
+        fraction=1;spinning=true;spinStart=SystemClock.uptimeMillis();
+        setTranslationY(dp(12));setScaleX(1);setScaleY(1);setAlpha(1);setVisibility(View.VISIBLE);invalidate();
+      }
+      void hide(){spinning=false;fraction=0;setVisibility(View.GONE);}
+      @Override protected void onDraw(Canvas canvas){
+        super.onDraw(canvas);if(fraction<=0)return;
+        canvas.save();float size=Math.min(getWidth(),getHeight());
+        canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);canvas.scale(size/44f,size/44f);
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(2.4f);
+        paint.setColor(0xffd7f6ed);canvas.drawCircle(22,22,11,paint);
+        float start=spinning?-90+(SystemClock.uptimeMillis()-spinStart)%800*360f/800f:-90+fraction*180f;
+        float sweep=spinning?250:65+215*fraction;
+        paint.setColor(fraction>=1?MINT_INK:0xff249f89);canvas.drawArc(ring,start,sweep,false,paint);
+        // Arrowhead follows the end of the rotating arc.
+        float rad=(float)Math.toRadians(start+sweep),nx=(float)Math.cos(rad),ny=(float)Math.sin(rad);
+        float tx=-ny,ty=nx,x=22+11*nx,y=22+11*ny;
+        arrow.reset();arrow.moveTo(x-4*tx+3.3f*nx,y-4*ty+3.3f*ny);arrow.lineTo(x,y);arrow.lineTo(x-4*tx-3.3f*nx,y-4*ty-3.3f*ny);
+        canvas.drawPath(arrow,paint);canvas.restore();
+        if(spinning&&isShown())postInvalidateOnAnimation();
+      }
+    }
     // Gecko's real touch hit-test identifies scrollable nested content and CSS overscroll rules.
     // Each event goes to Gecko once; normal scrolling, links and pinch zoom remain native.
     private final class PullRefreshView extends GeckoView {
       private TabSessionBinding.PullGesture pull;
-      private Tab target;
+      private Tab target,loadingTab;
       private int generation;
+      private final Runnable loadingTimeout=()->stopPullLoading(loadingTab);
       PullRefreshView(){super(MainActivity.this);}
-      private void cancelPull(){pull=null;target=null;}
+      private void cancelPull(){pull=null;target=null;if(loadingTab==null&&pullIndicator!=null)pullIndicator.hide();}
+      private void updatePullVisual(TabSessionBinding.PullGesture g){
+        if(pull!=g||g.released||loadingTab!=null||pullIndicator==null)return;
+        if(generation!=displayGeneration||!canPullRefresh(target)){cancelPull();return;}
+        pullIndicator.showPull(g.visualFraction());
+      }
+      private void startPullLoading(Tab t){
+        if(pullIndicator==null||!liveTab(t)||t!=active||t.progress>=100)return;
+        loadingTab=t;pullIndicator.showLoading();
+        handler.removeCallbacks(loadingTimeout);handler.postDelayed(loadingTimeout,20000);
+      }
+      private void stopPullLoading(Tab t){
+        if(loadingTab==null||loadingTab!=t)return;
+        loadingTab=null;handler.removeCallbacks(loadingTimeout);
+        if(pullIndicator!=null)pullIndicator.hide();
+      }
+      private void resetPullVisual(){
+        stopPullLoading(loadingTab);cancelPull();
+      }
       private void finishPull(TabSessionBinding.PullGesture g){
         if(pull!=g)return;
         if(!g.released)return;
         if(!g.decided)return; // The engine can finish its hit-test shortly after ACTION_UP.
         Tab t=target;boolean refresh=g.ready()&&generation==displayGeneration&&canPullRefresh(t);
         cancelPull();
-        if(refresh){performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);reloadTab(t,true);}
+        if(refresh){performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);if(reloadTab(t,true))startPullLoading(t);}
       }
       @Override public boolean onTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
@@ -631,7 +696,7 @@ public class MainActivity extends Activity {
               &&detail.handledResult()!=PanZoomController.INPUT_RESULT_IGNORED
               &&(detail.scrollableDirections()&PanZoomController.SCROLLABLE_FLAG_TOP)==0
               &&(detail.overscrollDirections()&PanZoomController.OVERSCROLL_FLAG_VERTICAL)!=0);
-            finishPull(g);
+            updatePullVisual(g);finishPull(g);
           }),error->runOnUiThread(()->{if(pull==g)cancelPull();}));
           return true;
         }
@@ -639,7 +704,7 @@ public class MainActivity extends Activity {
         if(g!=null){
           if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1
              ||generation!=displayGeneration||!canPullRefresh(target)){cancelPull();g=null;}
-          else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)g.move(e.getX(),e.getY());
+          else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){g.move(e.getX(),e.getY());updatePullVisual(g);}
         }
         boolean handled=super.onTouchEvent(e);
         if(action==MotionEvent.ACTION_UP&&g!=null){
@@ -653,7 +718,7 @@ public class MainActivity extends Activity {
     // The GeckoView stays attached. Only the display binding changes here.
     private void select(Tab t){
       if(!liveTab(t))return;
-      displayGeneration++;hideKey();Tab previous=active;
+      gecko.resetPullVisual();displayGeneration++;hideKey();Tab previous=active;
       if(previous!=null&&previous!=t){
         captureTabPreview(previous);
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
@@ -876,7 +941,7 @@ public class MainActivity extends Activity {
     }
     private void home(){if(active==null)return;if(fullscreen){active.session.exitFullScreen();setFull(false);}if(active.media!=null)active.media.pause();if(active.home||active.deferred||!isHomePage(active))go(homeUrl);}
     private boolean backPage(){if(fullscreen){active.session.exitFullScreen();setFull(false);return true;}if(active==null)return false;if(!active.home&&active.back){active.dnsAttempt.complete();active.session.goBack();return true;}if(!isHomePage(active)){home();return true;}return false;}
-    private void setFull(boolean full){if(fullscreen==full)return;fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
+    private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
     private void presentAddress(boolean editing){
       if(address==null)return;
       String url=active==null||active.home?"":active.url;
@@ -1200,7 +1265,7 @@ public class MainActivity extends Activity {
     // Persist the reset marker first, so interrupted deletion never restores old tabs on launch.
     private void clearBrowsingData(){
       if(closing||clearingBrowsingData)return;
-      clearingBrowsingData=true;displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
+      clearingBrowsingData=true;gecko.resetPullVisual();displayGeneration++;pendingOverviewTab=null;overviewReturn=false;
       SharedPreferences.Editor reset=prefs.edit().putBoolean(RESET_PENDING,true).putBoolean(BLANK_AFTER_RESET,true).remove("history");
       try{if(!tabs.isEmpty())saveTabSnapshot(reset,true);}catch(JSONException e){clearingBrowsingData=false;showResetFailure();return;}
       boolean committed=reset.commit();
@@ -1433,6 +1498,7 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);Uri u=i.getData();if(u!=null&&BrowserRules.webUrl(u.toString()))go(u.toString());}
     @Override public void onWindowFocusChanged(boolean focused){
       super.onWindowFocusChanged(focused);
+      if(!focused&&gecko!=null)gecko.resetPullVisual();
       if(focused&&!closing)handler.post(()->{
         if(!hasWindowFocus()||closing)return;
         boolean returning=overviewReturn;
@@ -1445,8 +1511,8 @@ public class MainActivity extends Activity {
       });
     }
     @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home&&active.session.isOpen())active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
-    @Override protected void onStop(){persistTabs();foreground=false;displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
+    @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
     @Override public void onBackPressed(){if(address.hasFocus()||(homeSearch!=null&&homeSearch.hasFocus())){hideKey();return;}if(!backPage())super.onBackPressed();}
-    @Override protected void onDestroy(){closing=true;offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
+    @Override protected void onDestroy(){closing=true;if(gecko!=null)gecko.resetPullVisual();offlineCapture.close();if(offlinePages!=null)offlinePages.close();if(updater!=null)updater.close();if(tabsDialog!=null)tabsDialog.dismiss();if(clearingDialog!=null)clearingDialog.dismiss();handler.removeCallbacksAndMessages(null);PlaybackService.clear(this);if(gecko!=null&&gecko.getSession()!=null)gecko.releaseSession();for(Tab t:tabs)if(t.session.isOpen())t.session.close();tabs.clear();for(GeckoSession s:resetPendingSessions)try{if(s.isOpen())s.close();}catch(RuntimeException ignored){}resetPendingSessions.clear();super.onDestroy();}
 }

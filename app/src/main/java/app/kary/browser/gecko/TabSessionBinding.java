@@ -45,6 +45,10 @@ final class TabSessionBinding {
         }
         void resolve(boolean allow){decided=true;allowed=allow;}
         void release(){released=true;}
+        float visualFraction(){
+            if(!decided||!allowed||cancelled||dy<=slop||Math.abs(dx)>dy*.75f)return 0f;
+            return Math.min(1f,dy/threshold);
+        }
         boolean ready(){return released&&decided&&allowed&&!cancelled&&dy>=threshold&&Math.abs(dx)<=dy*.75f;}
     }
     static <S> boolean switchTo(S displayed,S target,Runnable release,Consumer<S> attach) {

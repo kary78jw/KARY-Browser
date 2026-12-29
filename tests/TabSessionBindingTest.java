@@ -54,6 +54,19 @@ public class TabSessionBindingTest {
         g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(150,38);g.move(20,140);g.resolve(true);g.release();check(!g.ready());
         g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(20,5);g.move(20,140);g.resolve(true);g.release();check(!g.ready());
         g=new TabSessionBinding.PullGesture(20,30,88,8);g.move(20,150);g.move(20,60);g.resolve(true);g.release();check(!g.ready());
+        // Indicator only follows an approved, predominantly downward gesture.
+        g=new TabSessionBinding.PullGesture(20,30,88,8);
+        g.move(20,74);check(g.visualFraction()==0f);
+        g.resolve(true);check(g.visualFraction()==.5f);
+        g.move(20,118);check(g.visualFraction()==1f);
+        g.move(20,200);check(g.visualFraction()==1f);
+        g.move(20,35);check(g.visualFraction()==0f);
+        g=new TabSessionBinding.PullGesture(20,30,88,8);
+        g.resolve(false);g.move(20,150);check(g.visualFraction()==0f);
+        g=new TabSessionBinding.PullGesture(20,30,88,8);
+        g.resolve(true);g.move(150,50);check(g.visualFraction()==0f);
+        g.move(20,150);check(g.visualFraction()==0f);
+
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }
