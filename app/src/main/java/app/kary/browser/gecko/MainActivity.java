@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private PullRefreshIndicator pullIndicator;
     private View homePanel;
     private EditText address,homeSearch;
+    private final Runnable addressImeRequest=this::showAddressImeIfFocused;
     private View shield;
     private TextView tabsButton,back,forward,homeButton,menuButton;
     private ProgressBar progress;
@@ -416,7 +417,14 @@ public class MainActivity extends Activity {
       LinearLayout field=row();addressField=field;field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
       address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-      address.setOnFocusChangeListener((v,focused)->presentAddress(focused));presentAddress(false);
+      address.setFocusable(true);address.setFocusableInTouchMode(true);address.setShowSoftInputOnFocus(true);
+      address.setOnFocusChangeListener((v,focused)->{
+        presentAddress(focused);
+        if(focused)resetScrollChrome();else address.removeCallbacks(addressImeRequest);
+      });
+      // A tap also covers an already-focused editor after the user dismisses the IME.
+      // Leave native EditText touch/selection, long press and accessibility behavior intact.
+      address.setOnClickListener(v->openAddressKeyboard());presentAddress(false);
       field.addView(address,new LinearLayout.LayoutParams(0,-1,1));address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO||(e!=null&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_ENTER)){go(BrowserRules.destination(address.getText().toString()));return true;}return false;});
       TextView refresh=new RefreshControl();refreshControl=refresh;refresh.setContentDescription("새로고침");
       field.addView(refresh,new LinearLayout.LayoutParams(dp(42),-1));
@@ -439,7 +447,29 @@ public class MainActivity extends Activity {
       refreshResponsiveLayout();
     }
     private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);root.requestApplyInsets();}
-    private void hideKey(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();}
+    private void openAddressKeyboard(){
+      if(closing||!foreground||fullscreen||address==null||!address.isShown()||!address.hasWindowFocus())return;
+      if(!address.hasFocus()&&!address.requestFocus())return;
+      resetScrollChrome();
+      // Wait until the editor focus and input connection have been established.
+      address.removeCallbacks(addressImeRequest);address.post(addressImeRequest);
+    }
+    private void showAddressImeIfFocused(){
+      if(closing||!foreground||fullscreen||address==null||!address.isAttachedToWindow()
+        ||!address.isShown()||!address.hasFocus()||!address.hasWindowFocus())return;
+      if(Build.VERSION.SDK_INT>=30){
+        WindowInsetsController controller=address.getWindowInsetsController();
+        if(controller!=null){controller.show(WindowInsets.Type.ime());return;}
+      }
+      InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+      if(keyboard!=null)keyboard.showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);
+    }
+    private void hideKey(){
+      address.removeCallbacks(addressImeRequest);
+      InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+      if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
+      address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();
+    }
     private void setupExtensions(){
       WebExtensionController ctl=runtime.getWebExtensionController();
       for(int i=0;i<EXT_PATH.length;i++){
@@ -2135,6 +2165,7 @@ public class MainActivity extends Activity {
       super.onResume();foregroundDisplay.resume();handler.post(this::restoreForegroundDisplay);
     }
     @Override protected void onPause(){
+      if(address!=null)address.removeCallbacks(addressImeRequest);
       foregroundDisplay.pause();displayGeneration++;applyChromeVisibility();
       if(active!=null){active.restoreWatchdog.disarm();active.appLinkGesture.clear();}persistTabs();
       if(gecko!=null)gecko.resetPullVisual();scrollChrome.cancelGesture();
@@ -2142,6 +2173,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){
       super.onWindowFocusChanged(focused);
+      if(!focused&&address!=null)address.removeCallbacks(addressImeRequest);
       if(!focused&&gecko!=null){if(active!=null)active.restoreWatchdog.disarm();gecko.resetPullVisual();scrollChrome.cancelGesture();}
       if(focused&&!closing)handler.post(this::restoreForegroundDisplay);
     }
