@@ -1,11 +1,11 @@
 {
-  "versionName": "2.0.22",
-  "versionCode": 23,
-  "request": "Owner-requested official ARM64 release on main",
+  "versionName": "2.0.23",
+  "versionCode": 24,
+  "request": "Owner-requested ARM64 build and standard release",
   "changes": [
-    "Smooth address and navigation bar hide/show transitions with stable Gecko viewport",
-    "Refined secondary popups and removed redundant close buttons",
-    "Open user-initiated Android app links without confirmation or replacing the current webpage",
+    "Rounded saved-page popup, cards and thumbnails",
+    "Display and locally persist actual bookmark site icons",
+    "Save webpage preview thumbnails with offline HTML and backfill older entries when opened",
     "Preserve original signing certificate and update channel"
   ],
   "attempt": 1
