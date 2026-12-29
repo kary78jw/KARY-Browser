@@ -1,13 +1,13 @@
 {
-  "versionName": "2.0.23",
-  "versionCode": 24,
+  "versionName": "2.0.24",
+  "versionCode": 25,
   "request": "Owner explicitly approved official ARM64 release on main",
   "changes": [
-    "Rounded saved-page popup, cards and thumbnails",
-    "Display and locally persist actual bookmark site icons",
-    "Save webpage preview thumbnails with offline HTML and backfill older entries when opened",
-    "Bookmark menu Shield K in matching 24dp gray outline style",
-    "Preserve original signing certificate and update channel"
+    "Restore saved-page popup shape with rounded corners; move item options to the right and remove redundant title",
+    "Long-press and reorder bookmarks and saved pages; persist user order",
+    "Handle verified HTTPS app links and delayed Airbridge redirects for Ohouse",
+    "Preserve Toss shopping deep-link destination and launch the installed Toss app",
+    "Keep existing pages, design, ad blocking, app ID, original signing certificate, and update channel"
   ],
-  "attempt": 2
+  "attempt": 1
 }
