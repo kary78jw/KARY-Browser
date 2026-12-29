@@ -1,6 +1,7 @@
 package app.kary.browser.gecko;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.URLDecoder;
 import java.util.Locale;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -44,6 +45,10 @@ final class BrowserRules {
   "android-app","android.resource","filesystem"));
  static String scheme(String value){
   if(value==null||value.length()>16384)return "";
+  // Android Intent URI extras follow Android's grammar, not java.net.URI.
+  // Only recognize the structured wrapper; the Activity parses and sanitizes it.
+  if(value.startsWith("intent:")&&value.indexOf("#Intent;")>7&&value.endsWith(";end")
+    &&!value.matches("(?s).*\\p{Cntrl}.*"))return "intent";
   try{
    URI u=new URI(value);String scheme=u.getScheme();
    if(scheme==null||u.getRawSchemeSpecificPart()==null||u.getRawSchemeSpecificPart().isEmpty())return "";
@@ -70,13 +75,45 @@ final class BrowserRules {
   try{String h=new URI(url).getHost().toLowerCase(Locale.ROOT);
    return h.endsWith(".airbridge.io")?h:"";}catch(Exception e){return "";}
  }
+ // Exact known Toss entry hosts; never grant privileges to lookalike domains.
+ static boolean tossHost(String url){
+  if(!httpsAppLink(url))return false;
+  try{URI u=new URI(url);int port=u.getPort();if(port!=-1&&port!=443)return false;
+   String h=u.getHost().toLowerCase(Locale.ROOT);
+   return h.equals("toss.shopping")||h.equals("www.toss.shopping")||h.equals("toss.onelink.me")
+    ||h.equals("toss.im")||h.equals("ul.toss.im")||h.equals("minion.toss.im")||h.equals("service.toss.im");
+  }catch(Exception e){return false;}
+ }
+ static boolean tossScheme(String url){return "supertoss".equals(scheme(url));}
+ // OneLink may contain the exact native destination. Use it only if the link
+ // is from Toss and the in-app content value does not contradict the fallback.
+ // No invented routes, nested decoding, or arbitrary web/app redirect targets.
+ static String tossOneLinkDestination(String url){
+  if(!tossHost(url))return "";
+  try{
+   URI u=new URI(url);if(!"toss.onelink.me".equalsIgnoreCase(u.getHost())||u.getRawQuery()==null)return "";
+   String dp=null,content=null;
+   for(String param:u.getRawQuery().split("&")){
+    int pos=param.indexOf('=');if(pos<0)continue;
+    String key=URLDecoder.decode(param.substring(0,pos),"UTF-8");
+    if(!key.equals("af_dp")&&!key.equals("deep_link_value"))continue;
+    String value=URLDecoder.decode(param.substring(pos+1),"UTF-8");
+    if(key.equals("af_dp")){if(dp!=null)return "";dp=value;}
+    else{if(content!=null)return "";content=value;}
+   }
+   if(dp==null||!tossScheme(dp)||(content!=null&&!content.equals(dp)))return "";
+   URI target=new URI(dp);
+   return target.getRawAuthority()!=null&&!target.getRawAuthority().isEmpty()&&target.getRawAuthority().indexOf('@')<0?dp:"";
+  }catch(Exception e){return "";}
+ }
  // One genuine gesture authorizes a bounded navigation chain and at most one app.
  // Airbridge's delayed script redirects get a longer, origin-bound window.
  static final class AppLinkGesture {
-  private long tap=-1,lastRequest=-1,redirectUntil=-1,bridgeUntil=-1,newWindowUntil=-1;
+  private long tap=-1,lastRequest=-1,redirectUntil=-1,bridgeUntil=-1,newWindowUntil=-1,tossUntil=-1;
   private String bridge="",newWindow="";
-  void tapped(long now){clear();tap=now;}
-  void clear(){tap=-1;redirectUntil=-1;bridgeUntil=-1;bridge="";newWindow="";newWindowUntil=-1;}
+  void tapped(long now){tapped(now,"");}
+  void tapped(long now,String origin){clear();tap=now;if(tossHost(origin))tossUntil=now+15000L;}
+  void clear(){tap=-1;redirectUntil=-1;bridgeUntil=-1;tossUntil=-1;bridge="";newWindow="";newWindowUntil=-1;}
   private boolean recentlyTapped(long now){return tap>=0&&now>=tap&&now-tap<=5000L;}
   private boolean within(long deadline,long now){return deadline>=0&&now>=0&&now<=deadline;}
   private boolean ready(long now){return lastRequest<0||now<lastRequest||now-lastRequest>=1200L;}
@@ -86,8 +123,10 @@ final class BrowserRules {
    boolean fresh=gesture||recentlyTapped(now);
    boolean continued=redirect&&within(redirectUntil,now);
    boolean bridgeContinuation=fromBridge(origin,now);
-   if(!fresh&&!continued&&!bridgeContinuation)return false;
+   boolean tossContinuation=within(tossUntil,now)&&tossHost(origin)&&tossHost(uri);
+   if(!fresh&&!continued&&!bridgeContinuation&&!tossContinuation)return false;
    if(fresh&&!within(redirectUntil,now))redirectUntil=now+10000L;
+   if((fresh||continued)&&(tossHost(origin)||tossHost(uri))&&!within(tossUntil,now))tossUntil=now+15000L;
    String h=bridgeHost(uri);
    if(!h.isEmpty()&&(fresh||continued)&&!within(bridgeUntil,now)){bridge=h;bridgeUntil=now+15000L;}
    return true;
@@ -100,6 +139,7 @@ final class BrowserRules {
    if(!fresh&&!pending)return;
    child.tap=fresh?tap:now;
    child.redirectUntil=within(redirectUntil,now)?redirectUntil:now+10000L;
+   if(tossHost(uri))child.tossUntil=within(tossUntil,now)?tossUntil:now+15000L;
    String h=bridgeHost(uri);
    if(!h.isEmpty()){child.bridge=h;child.bridgeUntil=h.equals(bridge)&&within(bridgeUntil,now)?bridgeUntil:now+15000L;}
    clear();
@@ -107,7 +147,9 @@ final class BrowserRules {
   void launched(long now){clear();lastRequest=now;}
   boolean claim(String uri,boolean userGesture,long now){return claim(uri,"",userGesture,now);}
   boolean claim(String uri,String origin,boolean userGesture,long now){
-   if(!externalLink(uri)||!ready(now)||(!userGesture&&!recentlyTapped(now)&&!fromBridge(origin,now)))return false;
+   boolean tossContinuation=tossScheme(uri)&&tossHost(origin)&&within(tossUntil,now);
+   if(!externalLink(uri)||!ready(now)||(!userGesture&&!recentlyTapped(now)&&!fromBridge(origin,now)
+     &&!tossContinuation))return false;
    launched(now);return true;
   }
  }

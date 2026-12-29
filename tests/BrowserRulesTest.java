@@ -63,6 +63,23 @@ final class BrowserRulesTest {
   if(g.allowWeb(appUrl,bridge,false,false,300)||g.claim(deep,bridge,false,300))throw new AssertionError("background cancels bridge");
   g=new BrowserRules.AppLinkGesture();g.allowWeb(bridge,"",true,false,100);g.launched(200);
   if(g.allowWeb(appUrl,bridge,false,true,300)||g.claim(deep,bridge,false,300))throw new AssertionError("verified HTTPS launch consumes permission");
+  String shop="https://toss.shopping/products/123",toss="supertoss://tosspay?redirect=supertoss%3A%2F%2Fm%2Fshopping%2F123";
+  String encoded=java.net.URLEncoder.encode(toss,java.nio.charset.StandardCharsets.UTF_8);
+  String one="https://toss.onelink.me/a/b?af_dp="+encoded+"&deep_link_value="+encoded;
+  if(!BrowserRules.tossHost(shop)||!BrowserRules.tossScheme(toss)||!BrowserRules.tossOneLinkDestination(one).equals(toss))throw new AssertionError("native Toss target");
+  for(String bad:new String[]{"https://toss.onelink.me.evil.test/a?af_dp="+encoded,"https://toss.onelink.me@evil.test/a?af_dp="+encoded,"http://toss.onelink.me/a?af_dp="+encoded,"https://toss.onelink.me:444/a?af_dp="+encoded,"https://toss.onelink.me/a?af_dp=https%3A%2F%2Fevil.test","https://toss.onelink.me/a?af_dp="+encoded+"&af_dp="+encoded,"https://toss.onelink.me/a?af_dp="+encoded+"&deep_link_value=other"})if(!BrowserRules.tossOneLinkDestination(bad).isEmpty())throw new AssertionError("unsafe or ambiguous OneLink");
+  if(!BrowserRules.externalLink("intent://tosspay#Intent;scheme=supertoss;S.label=hello world;end"))throw new AssertionError("Android intent extra grammar");
+  g=new BrowserRules.AppLinkGesture();g.tapped(100,shop);
+  if(g.allowWeb(one,"https://other.example",false,false,7000))throw new AssertionError("unrelated iframe");
+  if(g.claim("otherapp://native",shop,false,7000))throw new AssertionError("Toss tap does not authorize other app");
+  if(!g.allowWeb(one,shop,false,false,7000)||!g.claim(toss,shop,false,9000)||g.claim(toss,shop,false,10000))throw new AssertionError("one delayed Toss handoff");
+  g=new BrowserRules.AppLinkGesture();g.tapped(100,shop);
+  if(g.claim(toss,"https://toss.shopping.fake.test",false,8000)||g.claim(toss,shop,false,15101))throw new AssertionError("expired/wrong origin");
+  g=new BrowserRules.AppLinkGesture();g.tapped(100,shop);g.clear();
+  if(g.claim(toss,shop,false,101)||g.allowWeb(one,shop,false,false,101))throw new AssertionError("background clears Toss tap");
+  g=new BrowserRules.AppLinkGesture();if(g.allowWeb(one,shop,false,false,101)||g.claim(toss,shop,false,101))throw new AssertionError("no top-level autorun");
+  g=new BrowserRules.AppLinkGesture();g.allowWeb(shop,"https://example.com",true,false,100);
+  if(!g.claim(toss,shop,false,7000))throw new AssertionError("Toss landing page user navigation");
   System.out.println("BrowserRules and external app-link checks passed");
  }
 }

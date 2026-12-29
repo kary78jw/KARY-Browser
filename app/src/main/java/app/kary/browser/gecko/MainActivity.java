@@ -606,7 +606,7 @@ public class MainActivity extends Activity {
               if(t.appLinkGesture.allowWeb(u,origin,r.hasUserGesture,r.isRedirect,now)){
                 if(!BrowserRules.bridgeHost(u).isEmpty()&&BrowserRules.bridgeHost(t.url).isEmpty())
                   t.bridgeReturnUrl=BrowserRules.webUrl(t.url)?t.url:"";
-                if(tryOpenVerifiedAppLink(t,u,now))return GeckoResult.fromValue(AllowOrDeny.DENY);
+                if(tryOpenVerifiedAppLink(t,u,now)||tryOpenTossOneLink(t,u,now))return GeckoResult.fromValue(AllowOrDeny.DENY);
                 if(r.target==GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)t.appLinkGesture.rememberNewWindow(u,now);
               }
             }
@@ -623,6 +623,15 @@ public class MainActivity extends Activity {
             // recent real gesture; never launch an unsolicited app.
             requestAppLink(t,s,r.uri,r.hasUserGesture,r.triggerUri);
             return GeckoResult.fromValue(AllowOrDeny.DENY);
+          }
+          // Toss sometimes uses a hidden frame to hand off an HTTPS app link.
+          // Never offer arbitrary iframe URLs to the OS; restrict to Toss hosts
+          // on the visible Toss page and to the bounded user-initiated chain.
+          if(appLinkForeground(t,s)&&BrowserRules.tossHost(t.url)&&BrowserRules.tossHost(r.uri)){
+            long now=SystemClock.uptimeMillis();
+            if(t.appLinkGesture.allowWeb(r.uri,appLinkOrigin(t,r.triggerUri),r.hasUserGesture,r.isRedirect,now)
+              &&(tryOpenVerifiedAppLink(t,r.uri,now)||tryOpenTossOneLink(t,r.uri,now)))
+              return GeckoResult.fromValue(AllowOrDeny.DENY);
           }
           return null; // Preserve normal Gecko subframe/web behavior.
         }
@@ -708,7 +717,8 @@ public class MainActivity extends Activity {
       // Trust the bridge only while its document remains the current top-level page.
       // During initial navigation Gecko may report the bridge as the trigger first.
       if(!BrowserRules.bridgeHost(t.url).isEmpty())return t.url;
-      return trigger!=null?trigger:t.url;
+      if(BrowserRules.tossHost(t.url))return trigger==null||BrowserRules.tossHost(trigger)?t.url:trigger;
+      return trigger!=null&&!BrowserRules.tossHost(trigger)?trigger:t.url;
     }
     private boolean tryOpenVerifiedAppLink(Tab t,String url,long now){
       if(Build.VERSION.SDK_INT<30)return false;
@@ -728,34 +738,43 @@ public class MainActivity extends Activity {
         if(current>0&&source.equals(state.get(current-1).getUri()))t.session.goBack();
       }catch(RuntimeException ignored){}
     }
+    private static final String TOSS_PACKAGE="viva.republica.toss";
+    private boolean tryOpenTossOneLink(Tab t,String url,long now){
+      String destination=BrowserRules.tossOneLinkDestination(url);
+      if(destination.isEmpty())return false;
+      Intent target=new Intent(Intent.ACTION_VIEW,Uri.parse(destination)).addCategory(Intent.CATEGORY_BROWSABLE)
+        .setPackage(TOSS_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      try{startActivity(target);t.appLinkGesture.launched(now);restoreBridgeSource(t);return true;}
+      catch(ActivityNotFoundException|SecurityException e){return false;}
+    }
     private void requestAppLink(Tab t,GeckoSession session,String url,boolean userGesture,String trigger){
-      if(!appLinkForeground(t,session)
-        ||!t.appLinkGesture.claim(url,appLinkOrigin(t,trigger),userGesture,SystemClock.uptimeMillis()))return;
-      final String origin=t.url;
-      handler.post(()->{
-        if(!foregroundReady()||!liveTab(t)||active!=t||t.session!=session||!session.isOpen()
-          ||gecko.getSession()!=session||!Objects.equals(origin,t.url))return;
-        final Intent target;
-        try{
-          if("intent".equals(BrowserRules.scheme(url))){
-            Intent parsed=Intent.parseUri(url,Intent.URI_INTENT_SCHEME);
-            Uri data=parsed.getData();String pkg=parsed.getPackage();
-            if(pkg!=null&&(!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")||getPackageName().equals(pkg)))return;
-            if(data==null||!BrowserRules.safeIntentData(data.toString(),pkg!=null)){
-              toast("연결할 앱 주소가 올바르지 않습니다.");return;
-            }
-            target=new Intent(Intent.ACTION_VIEW,data).addCategory(Intent.CATEGORY_BROWSABLE);
-            if(pkg!=null)target.setPackage(pkg);
-          }else{
-            target=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
-          }
-        }catch(RuntimeException|java.net.URISyntaxException e){toast("연결할 앱 주소가 올바르지 않습니다.");return;}
-        // The user's tap is the authorization; do not show a browser confirmation.
-        // No fallback navigation: even if the app is absent, retain this page.
-        try{startActivity(target);restoreBridgeSource(t);}
-        catch(ActivityNotFoundException e){toast("연결할 앱이 설치되어 있지 않습니다.");}
-        catch(SecurityException e){toast("안전하게 연결할 수 없는 앱 주소입니다.");}
-      });
+      if(!appLinkForeground(t,session))return;
+      final Intent target;
+      try{
+        if("intent".equals(BrowserRules.scheme(url))){
+          Intent parsed=Intent.parseUri(url,Intent.URI_INTENT_SCHEME);
+          Uri data=parsed.getData();String pkg=parsed.getPackage();
+          if(pkg!=null&&(!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")||getPackageName().equals(pkg)))return;
+          if(data==null||!BrowserRules.safeIntentData(data.toString(),pkg!=null))return;
+          target=new Intent(Intent.ACTION_VIEW,data).addCategory(Intent.CATEGORY_BROWSABLE);
+          if(pkg!=null)target.setPackage(pkg);
+        }else{
+          target=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        }
+        if(BrowserRules.tossScheme(target.getDataString())){
+          if(target.getPackage()!=null&&!TOSS_PACKAGE.equals(target.getPackage()))return;
+          target.setPackage(TOSS_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+      }catch(RuntimeException|java.net.URISyntaxException e){return;}
+      // GeckoView navigation delegates are @UiThread. Dispatch here, before
+      // Gecko changes the tab URL or starts an app-store/web fallback.
+      // Only the sanitized data may authorize a delayed native handoff.
+      String data=target.getDataString();
+      String gateUri=BrowserRules.externalLink(data)?data:url;
+      if(!t.appLinkGesture.claim(gateUri,appLinkOrigin(t,trigger),userGesture,SystemClock.uptimeMillis()))return;
+      try{startActivity(target);restoreBridgeSource(t);}
+      catch(ActivityNotFoundException e){toast("연결할 앱이 설치되어 있지 않습니다.");}
+      catch(SecurityException e){toast("안전하게 연결할 수 없는 앱 주소입니다.");}
     }
     private boolean ignoreInitialBlank(Tab t,String url){
       return ("about:blank".equals(url)&&(t.pendingUrl!=null||t.waitingRecoveryPage))
@@ -1079,7 +1098,7 @@ public class MainActivity extends Activity {
            ||Math.abs(e.getRawX()-tapX)>tapSlop||Math.abs(e.getRawY()-tapY)>tapSlop)appTap=false;
         if(action==MotionEvent.ACTION_UP){
           long now=SystemClock.uptimeMillis();
-          if(appTap&&now-tapStarted<=700L&&this==gecko&&foregroundReady()&&liveTab(active)&&getSession()==active.session)active.appLinkGesture.tapped(now);
+          if(appTap&&now-tapStarted<=700L&&this==gecko&&foregroundReady()&&liveTab(active)&&getSession()==active.session)active.appLinkGesture.tapped(now,active.url);
           appTap=false;
         }
         TabSessionBinding.PullGesture g=pull;
