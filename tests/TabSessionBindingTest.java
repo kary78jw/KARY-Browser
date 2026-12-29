@@ -46,7 +46,8 @@ public class TabSessionBindingTest {
         check(!TabSessionBinding.suspectDisplay(false,false,true));
         testPullGestures();
         testChromeScroll();
-        System.out.println("Tab session binding, pull-refresh and scroll chrome checks passed");
+        testForegroundRecovery();
+        System.out.println("Tab session binding, pull-refresh, scroll chrome and foreground recovery checks passed");
     }
     private static void testPullGestures(){
         TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(20,30,88,8);
@@ -119,6 +120,28 @@ public class TabSessionBindingTest {
         check(!chrome.update(0,true,2310));
         check(chrome.update(32,true,2320)&&chrome.hidden());
         check(chrome.reset(32)&&!chrome.hidden());
+    }
+    private static void testForegroundRecovery(){
+        TabSessionBinding.ForegroundDisplay resume=new TabSessionBinding.ForegroundDisplay();
+        // Initial launch and ordinary dialog focus changes do not recreate an active view.
+        resume.resume();check(!resume.take(true,true,false));
+        check(!resume.ready(true,false,false));check(!resume.take(true,true,false));
+        resume.pause();check(!resume.take(true,true,false));
+        resume.resume();
+        // Resume and window focus can arrive in either order; an open overview delays recovery.
+        check(!resume.take(false,true,false));check(!resume.take(true,false,false));check(!resume.take(true,true,true));
+        check(resume.take(true,true,false));check(!resume.take(true,true,false));
+        // A second pause (including quick switch away and return) requests another fresh display.
+        resume.pause();resume.pause();resume.resume();check(resume.take(true,true,false));
+        check(!resume.take(true,true,false));
+        TabSessionBinding.EngineRecovery engine=new TabSessionBinding.EngineRecovery();
+        check(!engine.begin(100,false)); // live sessions are never reopened
+        engine.markLost();check(engine.lost());check(engine.begin(100,false));
+        engine.opened();check(!engine.lost());check(!engine.begin(101,false));
+        engine.markLost();check(!engine.begin(999,false)); // no rapid crash loop
+        check(engine.begin(1000,true)); // explicit retry is allowed
+        engine.opened();engine.markLost();check(!engine.begin(30999,false));
+        check(engine.begin(31000,false));engine.opened();check(!engine.lost());
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }

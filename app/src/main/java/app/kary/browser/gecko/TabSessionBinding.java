@@ -106,6 +106,33 @@ final class TabSessionBinding {
             hidden=direction>0;distance=0;return true;
         }
     }
+    // A real Activity pause/resume (not a dialog focus change) requests exactly
+    // one fresh display. Wait until both the Activity and its window are ready.
+    static final class ForegroundDisplay {
+        private boolean resumed,pending;
+        void resume(){resumed=true;}
+        void pause(){if(resumed)pending=true;resumed=false;}
+        boolean ready(boolean foreground,boolean focused,boolean overview){
+            return resumed&&foreground&&focused&&!overview;
+        }
+        boolean take(boolean foreground,boolean focused,boolean overview){
+            if(!pending||!ready(foreground,focused,overview))return false;
+            pending=false;return true;
+        }
+    }
+    // Gecko closes the content session before onKill/onCrash. Reopen only
+    // a lost session, with one automatic attempt per 30s; never spin on a crash.
+    static final class EngineRecovery {
+        private boolean lost,attempted;
+        private long attemptedAt;
+        boolean lost(){return lost;}
+        void markLost(){lost=true;}
+        boolean begin(long now,boolean manual){
+            if(!lost||(!manual&&attempted&&now-attemptedAt<30000L))return false;
+            attempted=true;attemptedAt=now;return true;
+        }
+        void opened(){lost=false;}
+    }
     // Native display surfaces are never recycled across session boundaries.
     // A forced rebind also replaces the surface for an already-selected tab.
     static <S> boolean switchDisplay(S displayed,S target,boolean force,Runnable discard,Consumer<S> install) {
