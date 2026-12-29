@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "KARY Offline Page Capture",
-  "version": "1.0.2",
-  "description": "Save pages on request and render small site icons locally.",
+  "version": "1.0.3",
+  "description": "Save pages on request, render site icons, and report decorative page theme colors locally.",
   "browser_specific_settings": {
     "gecko": {
       "id": "offline-capture@kary.browser"
@@ -23,7 +23,8 @@
       ],
       "js": [
         "capture.js",
-        "site-icons.js"
+        "site-icons.js",
+        "site-theme.js"
       ],
       "run_at": "document_idle",
       "all_frames": false

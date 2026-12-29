@@ -68,6 +68,10 @@ public class MainActivity extends Activity {
     private TabletTabStrip<Tab> tabletTabStrip;
     private LinearLayout tabletNavLeft,tabletNavRight;
     private boolean tabletToolbar;
+    // Site colors affect only compact phone chrome. Default tablet/bottom palettes stay untouched.
+    private Integer appliedSiteTheme;
+    private int phoneThemeTop=BG,phoneThemeField=PANEL,phoneThemeInk=INK,themeDeviceSmallSideDp,defaultAddressHighlight;
+    private final Paint statusInsetPaint=new Paint();
     private ScrollView homeScroll;
     private int homeColumnsRendered=-1;
     private Dialog menuDialog;
@@ -105,6 +109,9 @@ public class MainActivity extends Activity {
       long appSourceAt=-1;
       GeckoSession.SessionState appSourceState;
       void clearAppSource(){appSourceUrl="";appSourceIndex=-1;appSourceAt=-1;appSourceState=null;}
+      String themePage="";
+      Integer themeColor;
+      void clearTheme(){themePage="";themeColor=null;}
       boolean secure;
       String secureOrigin="";
       long navigationGeneration;
@@ -185,11 +192,11 @@ public class MainActivity extends Activity {
       int measured=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
       if(measured>0)next=new ResponsiveLayout(Math.min(next.width,pixelsToDp(measured)),next.height);
       boolean changed=!next.sameWindow(responsive);
-      responsive=next;
+      responsive=next;themeDeviceSmallSideDp=physicalSmallSideDp();
       if(changed){
         height(top,next.topBarHeight);height(bottom,next.bottomBarHeight);height(tabletTabStrip,next.tabStripHeight);
         top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(next.toolbarPadding),dp(next.toolbarVerticalPadding),dp(next.toolbarPadding),dp(next.toolbarVerticalPadding));
-        GradientDrawable fieldBackground=rounded(PANEL,9);
+        GradientDrawable fieldBackground=rounded(phoneThemeField,9);
         addressField.setBackground(next.addressFieldInset>0?new android.graphics.drawable.InsetDrawable(fieldBackground,0,dp(next.addressFieldInset),0,dp(next.addressFieldInset)):fieldBackground);
         // Draw the pill slightly inset, but leave the controls at the full toolbar touch height.
         addressField.setPadding(0,0,0,0);
@@ -204,7 +211,7 @@ public class MainActivity extends Activity {
         if(updater!=null)updater.resizeDialog(next);
         if(offlinePages!=null)offlinePages.resizeListing(next);
       }
-      refreshTabletTabs();reflowTabGrid();
+      applyPhoneTheme();refreshTabletTabs();reflowTabGrid();
     }
     // Reparent only the navigation controls. GeckoView, address field, focus,
     // and all session objects remain in place during rotation or multi-window resize.
@@ -436,7 +443,8 @@ public class MainActivity extends Activity {
         super.onDraw(c);if(state==PrivacyRules.ConnectionIcon.HIDDEN)return;
         c.save();float size=dp(ADDRESS_ICON_SIZE);
         c.translate((getWidth()-size)/2f,(getHeight()-size)/2f);c.scale(size/24f,size/24f);
-        paint.setColor(state.privateMode()?0xff725b9b:state.secure()?MINT_INK:0xffa35b25);
+        int color=state.privateMode()?0xff725b9b:state.secure()?MINT_INK:0xffa35b25;
+        paint.setColor(appliedSiteTheme==null?color:PhoneThemePolicy.accessible(color,phoneThemeField,4.5));
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.1f);
         paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
         if(state==PrivacyRules.ConnectionIcon.PRIVATE_ONLY){
@@ -482,12 +490,79 @@ public class MainActivity extends Activity {
       }
       @Override protected void onDraw(Canvas c){
         boolean enabled=active!=null&&!active.home&&bookmarked(active.url);
-        artwork.draw(c,getWidth()/2f,getHeight()/2f,dp(29),enabled?MINT_INK:ADDRESS_ICON_COLOR,enabled?MINT:0xff9cabad);
+        int primary=enabled?MINT_INK:ADDRESS_ICON_COLOR,accent=enabled?MINT:0xff9cabad;
+        if(appliedSiteTheme!=null){
+          primary=enabled?PhoneThemePolicy.accessible(MINT_INK,phoneThemeField,4.5):phoneThemeInk;
+          accent=PhoneThemePolicy.accessible(enabled?MINT:0xff9cabad,phoneThemeField,3.0);
+        }
+        artwork.draw(c,getWidth()/2f,getHeight()/2f,dp(29),primary,accent);
+      }
+    }
+    // Maximum window metrics keep tablet split-screen on the tablet palette, even
+    // when the current window is narrow. On older Android use smallest-width dp.
+    private int physicalSmallSideDp(){
+      // smallestScreenWidthDp alone can shrink in multi-window mode.
+      if(Build.VERSION.SDK_INT>=30){
+        try{
+          Rect bounds=getWindowManager().getMaximumWindowMetrics().getBounds();
+          if(bounds.width()>0&&bounds.height()>0)return pixelsToDp(Math.min(bounds.width(),bounds.height()));
+        }catch(RuntimeException ignored){}
+      }
+      try{
+        android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+        if(metrics.widthPixels>0&&metrics.heightPixels>0)return pixelsToDp(Math.min(metrics.widthPixels,metrics.heightPixels));
+      }catch(RuntimeException ignored){}
+      return getResources().getConfiguration().smallestScreenWidthDp;
+    }
+    private void applyPhoneTheme(){
+      if(root==null||address==null||addressField==null||topChromeSlot==null||responsive==null)return;
+      Tab t=active;
+      Integer next=null;
+      if(t!=null&&!t.home&&!t.deferred&&!t.recovery.lost()&&!t.waitingRecoveryPage&&t.pendingUrl==null
+        &&!clearingBrowsingData&&PhoneThemePolicy.enabled(themeDeviceSmallSideDp,responsive.expanded,t.privateMode)
+        &&SiteIconPolicy.sameDocument(t.url,t.themePage))next=t.themeColor;
+      if(Objects.equals(next,appliedSiteTheme))return;
+      appliedSiteTheme=next;
+      phoneThemeTop=next==null?BG:next;
+      phoneThemeField=next==null?PANEL:PhoneThemePolicy.field(next);
+      phoneThemeInk=next==null?INK:PhoneThemePolicy.foreground(phoneThemeField);
+      topChromeSlot.setBackgroundColor(phoneThemeTop);
+      topChrome.setBackgroundColor(phoneThemeTop);
+      GradientDrawable fieldBackground=rounded(phoneThemeField,9);
+      addressField.setBackground(responsive.addressFieldInset>0?new android.graphics.drawable.InsetDrawable(fieldBackground,0,dp(responsive.addressFieldInset),0,dp(responsive.addressFieldInset)):fieldBackground);
+      addressField.setPadding(0,0,0,0);
+      address.setTextColor(phoneThemeInk);
+      address.setHintTextColor(next==null?MUTED:PhoneThemePolicy.accessible(PhoneThemePolicy.blend(phoneThemeInk,phoneThemeField,.25),phoneThemeField,4.5));
+      address.setHighlightColor(next==null?defaultAddressHighlight:PhoneThemePolicy.blend(phoneThemeField,phoneThemeInk,.10));
+      getWindow().setStatusBarColor(phoneThemeTop);
+      root.invalidate();applyStatusAppearance();
+      if(shield!=null)shield.invalidate();
+      if(securityIndicator!=null)securityIndicator.invalidate();
+    }
+    private void applyStatusAppearance(){
+      boolean dark=PhoneThemePolicy.foreground(phoneThemeTop)==PhoneThemePolicy.BLACK;
+      if(Build.VERSION.SDK_INT>=30){
+        WindowInsetsController c=getWindow().getInsetsController();
+        if(c!=null)c.setSystemBarsAppearance(dark?WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS:0,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+      }else{
+        View decor=getWindow().getDecorView();int flags=decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(dark?flags|View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR:flags&~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
       }
     }
     private void buildUI(){
       getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-      root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
+      root=new LinearLayout(this){
+        @Override protected void onDraw(Canvas canvas){
+          super.onDraw(canvas);
+          // Android edge-to-edge makes the status bar transparent on newer targets.
+          // Paint only its top inset; the navigation inset below remains white.
+          if(phoneThemeTop!=BG&&getPaddingTop()>0){
+            statusInsetPaint.setColor(phoneThemeTop);
+            canvas.drawRect(0,0,getWidth(),getPaddingTop(),statusInsetPaint);
+          }
+        }
+      };root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
       if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
       setContentView(root);
       root.setOnApplyWindowInsetsListener((v,i)->{
@@ -497,7 +572,7 @@ public class MainActivity extends Activity {
           android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
           v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);
         }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
-        return i;
+        v.invalidate();return i;
       });
       bars(false);
       tabletTabStrip=new TabletTabStrip<>(this,new TabletTabStrip.Adapter<Tab>(){
@@ -520,6 +595,7 @@ public class MainActivity extends Activity {
       LinearLayout field=row();addressField=field;field.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
       address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+      defaultAddressHighlight=address.getHighlightColor();
       address.setFocusable(true);address.setFocusableInTouchMode(true);address.setShowSoftInputOnFocus(true);
       address.setOnFocusChangeListener((v,focused)->{
         presentAddress(focused);
@@ -555,7 +631,7 @@ public class MainActivity extends Activity {
       root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)scheduleResizeUi();});
       refreshResponsiveLayout();
     }
-    private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);root.requestApplyInsets();}
+    private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);if(!full)applyStatusAppearance();root.requestApplyInsets();}
     private void openAddressKeyboard(){
       if(closing||!foreground||fullscreen||address==null||!address.isShown()||!address.hasWindowFocus())return;
       if(!address.hasFocus()&&!address.requestFocus())return;
@@ -655,6 +731,21 @@ public class MainActivity extends Activity {
           return GeckoResult.fromValue(true);
         }
       },"kary_site_icon");
+      t.session.getWebExtensionController().setMessageDelegate(captureExtension,new WebExtension.MessageDelegate(){
+        @Override public GeckoResult<Object> onMessage(String app,Object message,WebExtension.MessageSender sender){
+          if(!"kary_site_theme".equals(app)||sender==null||sender.session!=t.session||!sender.isTopLevel()||!(message instanceof JSONObject))return GeckoResult.fromValue(false);
+          JSONObject data=(JSONObject)message;
+          String page=data.optString("url"),raw=data.optString("color");
+          Integer color=PhoneThemePolicy.parse(raw);
+          if(!"theme".equals(data.optString("type"))||(!raw.isEmpty()&&color==null)||!SiteIconPolicy.sameDocument(page,sender.url))return GeckoResult.fromValue(false);
+          runOnUiThread(()->{
+            if(!liveTab(t)||t.privateMode||t.home||t.deferred||t.recovery.lost()||t.pendingUrl!=null||!SiteIconPolicy.sameDocument(page,t.url))return;
+            t.themePage=page;t.themeColor=color;
+            if(t==active)applyPhoneTheme();
+          });
+          return GeckoResult.fromValue(true);
+        }
+      },"kary_site_theme");
     }
     private void bindExtension(WebExtension e){
       e.setTabDelegate(new WebExtension.TabDelegate(){
@@ -750,7 +841,7 @@ public class MainActivity extends Activity {
         @Override public void onLocationChange(GeckoSession s,String url,List<GeckoSession.PermissionDelegate.ContentPermission> p,Boolean gesture){
           if(!liveTab(t)||t.recovery.lost()||url==null||!BrowserRules.engineUrl(url)||ignoreInitialBlank(t,url))return;
           if(BrowserRules.webUrl(url))finishRecoveryNavigation(t);
-          if(!url.equals(t.url)){t.secure=!t.secureOrigin.isEmpty()&&t.secureOrigin.equals(PrivacyRules.origin(url));t.navigationGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}
+          if(!url.equals(t.url)){if(!SiteIconPolicy.sameDocument(t.url,url))t.clearTheme();t.secure=!t.secureOrigin.isEmpty()&&t.secureOrigin.equals(PrivacyRules.origin(url));t.navigationGeneration++;t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}
           t.url=url;if(!t.home){t.title=url;sync();persistTabs();}
         }
         @Override public void onCanGoBack(GeckoSession s,boolean value){if(!liveTab(t)||t.recovery.lost())return;t.back=value;sync();}
@@ -837,7 +928,7 @@ public class MainActivity extends Activity {
         @Override public void onPageStart(GeckoSession s,String u){
           if(!liveTab(t)||t.recovery.lost()||(u!=null&&!BrowserRules.engineUrl(u))||ignoreInitialBlank(t,u))return;
           if(BrowserRules.webUrl(u))finishRecoveryNavigation(t);
-          t.wasOpened=true;t.scrollY=0;t.secure=false;t.secureOrigin="";t.navigationGeneration++;
+          t.clearTheme();t.wasOpened=true;t.scrollY=0;t.secure=false;t.secureOrigin="";t.navigationGeneration++;
           if(t==active){displayGeneration++;gecko.cancelPull();resetScrollChrome();}
           t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();
         }
@@ -845,7 +936,7 @@ public class MainActivity extends Activity {
         @Override public void onProgressChange(GeckoSession s,int p){if(!liveTab(t)||t.recovery.lost()||t.waitingRecoveryPage)return;t.progress=p;sync();}
         @Override public void onPageStop(GeckoSession s,boolean success){
           if(!liveTab(t)||t.recovery.lost()||t.waitingRecoveryPage||t.pendingUrl!=null)return;
-          if(!success){t.secure=false;t.secureOrigin="";}t.progress=100;gecko.stopPullLoading(t);if(success)t.dnsAttempt.complete();
+          if(!success){t.clearTheme();t.secure=false;t.secureOrigin="";}t.progress=100;gecko.stopPullLoading(t);if(success)t.dnsAttempt.complete();
           if(success&&!t.home&&BrowserRules.webUrl(t.url)){
             record(history,"history",t);handler.postDelayed(()->captureTabPreview(t),450);
           }
@@ -1023,7 +1114,7 @@ public class MainActivity extends Activity {
     private void onTabEngineLost(Tab t,GeckoSession session){
       if(!liveTab(t)||t.session!=session||session.isOpen()||t.recovery.lost())return;
       if(t.waitingRecoveryPage)t.lastSessionState=null; // a failed state restore must not be replayed
-      t.recovery.markLost();finishRecoveryNavigation(t);t.verifyAfterLoad=false;
+      t.clearTheme();t.recovery.markLost();finishRecoveryNavigation(t);t.verifyAfterLoad=false;
       if(BrowserRules.webUrl(t.pendingUrl)&&!t.deferred)t.home=false;
       t.progress=100;t.back=false;t.forward=false;
       t.dnsAttempt.complete();clearMedia(t);
@@ -1677,7 +1768,7 @@ public class MainActivity extends Activity {
       return true;
     }
     private void go(String url){if(!BrowserRules.webUrl(url)||active==null||!liveTab(active)||prefs.getBoolean(RESET_PENDING,false))return;Tab t=active;
-      t.clearAppSource();if(linkedAppReturn!=null&&linkedAppReturn.from==t)linkedAppReturn=null;
+      t.clearTheme();applyPhoneTheme();t.clearAppSource();if(linkedAppReturn!=null&&linkedAppReturn.from==t)linkedAppReturn=null;
       if(t.recovery.lost()||(!t.deferred&&t.wasOpened&&!t.session.isOpen())){
         t.home=false;t.deferred=false;t.url=url;t.title=BrowserRules.siteName(url,"");t.pendingUrl=url;t.lastSessionState=null;
         if(!t.recovery.lost())onTabEngineLost(t,t.session);
@@ -1729,7 +1820,7 @@ public class MainActivity extends Activity {
       if(editing)address.selectAll();else address.scrollTo(0,0);
     }
     private void refreshTabletTabs(){if(tabletTabStrip!=null&&!closing)tabletTabStrip.update(responsive,fullscreen||clearingBrowsingData,tabs,active);}
-    private void sync(){refreshTabletTabs();if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(linkedOpener(active)!=null||active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
+    private void sync(){refreshTabletTabs();applyPhoneTheme();if(closing||active==null||address==null)return;if(!address.hasFocus())presentAddress(false);progress.setProgress(active.progress);progress.setAlpha(active.home||active.deferred||active.progress>=100?0:1);updateBookmarkButton();tabsButton.setText(""+tabs.size());back.setAlpha(linkedOpener(active)!=null||active.back||!isHomePage(active)?1f:.4f);forward.setAlpha(active.forward&&!active.home?1f:.4f);}
     private void captureTabPreview(Tab t){
       if(closing||t==null||t!=active||t.home||t.deferred||t.recovery.lost()||t.waitingRecoveryPage||gecko==null||gecko.getSession()!=t.session||!gecko.isAttachedToWindow())return;
       String url=t.url;int generation=++t.previewGeneration;final PullRefreshView source=gecko;
@@ -2203,7 +2294,7 @@ public class MainActivity extends Activity {
       if(fullscreen)setFull(false);
       ArrayList<Tab> oldTabs=new ArrayList<>(tabs);tabs.clear();active=null;mediaOwner=null;refreshTabletTabs();
       bindTabDisplay(null,true);removeHomePanel();
-      presentAddress(false);progress.setAlpha(0);
+      presentAddress(false);applyPhoneTheme();progress.setAlpha(0);
       boolean closedSessions=true;
       for(GeckoSession s:new ArrayList<>(resetPendingSessions)){
         try{if(s.isOpen())s.close();resetPendingSessions.remove(s);}

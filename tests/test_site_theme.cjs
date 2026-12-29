@@ -1,0 +1,15 @@
+const assert = require("node:assert/strict");
+const {chosen, hexOpaque}=require("../app/src/main/assets/offline-capture/site-theme.js");
+const parse = s => /^#[0-9a-f]{6}$/i.test(s || "") ? s.toLowerCase() : "";
+const match = media => media === "(prefers-color-scheme: dark)";
+const meta = (content,media="",name="theme-color") => ({name,content,media});
+assert.equal(chosen([meta("#234595")],match,parse),"#234595");
+assert.equal(chosen([meta("#FF9900")],match,parse),"#ff9900");
+assert.equal(chosen([meta("#fedcba","(prefers-color-scheme: light)"),meta("#234595","(prefers-color-scheme: dark)"),meta("#ffffff")],match,parse),"#234595");
+assert.equal(chosen([meta("transparent"),meta("#000000","","other"),meta("#ffffff")],match,parse),"#ffffff");
+assert.equal(chosen([meta("invalid"),meta("#fedcba","not matched")],match,parse),"");
+assert.equal(hexOpaque(Uint8ClampedArray.of(35,69,149,255)),"#234595");
+assert.equal(hexOpaque(Uint8ClampedArray.of(255,153,0,255)),"#ff9900");
+assert.equal(hexOpaque(Uint8ClampedArray.of(255,153,0,128)),"");
+assert.equal(hexOpaque(null),"");
+console.log("site theme tests passed");
