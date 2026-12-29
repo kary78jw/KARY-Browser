@@ -265,9 +265,7 @@ public class MainActivity extends Activity {
       LinearLayout outer=column();outer.setPadding(dp(16),dp(10),dp(16),dp(16));outer.setBackground(PopupStyle.background(this));outer.setClipToOutline(true);
       LinearLayout header=row();TextView headline=sheetText(title,22,INK);headline.setPadding(dp(4),0,dp(6),0);headline.setTypeface(null,Typeface.BOLD);
       headline.setSingleLine(true);headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
-      header.addView(headline,new LinearLayout.LayoutParams(0,dp(54),1));
-      TextView close=text("×",26,INK);close.setContentDescription("닫기");close.setFocusable(true);
-      close.setBackground(PopupStyle.pressable(this,0xfff0f4f4,14));header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));close.setOnClickListener(v->d.dismiss());
+      header.addView(headline,new LinearLayout.LayoutParams(-1,dp(54)));
       outer.addView(header,new LinearLayout.LayoutParams(-1,-2));
       View separator=new View(this);separator.setBackgroundColor(PopupStyle.LINE);
       LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));rule.topMargin=dp(5);rule.bottomMargin=dp(12);outer.addView(separator,rule);
