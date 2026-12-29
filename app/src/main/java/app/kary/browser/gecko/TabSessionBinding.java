@@ -133,6 +133,23 @@ final class TabSessionBinding {
         }
         void opened(){lost=false;}
     }
+    // A single fallback applies only while a reopened engine has not navigated.
+    // Tickets invalidate stale callbacks on backgrounding, switching, or navigation.
+    static final class RestoreWatchdog {
+        enum Result { NONE, FALLBACK, FAILED }
+        private boolean waiting,fromState,armed;
+        private int generation;
+        void begin(boolean fromState){finish();waiting=true;this.fromState=fromState;}
+        int arm(){if(!waiting||armed)return 0;armed=true;return ++generation;}
+        void disarm(){armed=false;generation++;}
+        void finish(){waiting=false;disarm();}
+        Result timeout(int ticket){
+            if(!waiting||!armed||ticket!=generation)return Result.NONE;
+            disarm();
+            if(fromState){fromState=false;return Result.FALLBACK;}
+            finish();return Result.FAILED;
+        }
+    }
     // Native display surfaces are never recycled across session boundaries.
     // A forced rebind also replaces the surface for an already-selected tab.
     static <S> boolean switchDisplay(S displayed,S target,boolean force,Runnable discard,Consumer<S> install) {

@@ -1,15 +1,12 @@
 {
-  "versionName": "2.0.20",
-  "versionCode": 21,
-  "request": "Owner-requested build and deployment",
+  "versionName": "2.0.21",
+  "versionCode": 22,
+  "request": "Owner-requested ARM64 build on develop",
   "changes": [
-    "Rebind selected tabs to fresh native displays without navigating or reloading; preserve each live session",
-    "Unify bottom toolbar icon size and color",
-    "Restore updated Shield K launcher icon in original colors",
-    "Round popup and submenu corners consistently",
-    "Keep login cookies and site storage when deleting browsing history",
-    "Support Android autofill with the selected system provider",
-    "Show a simple mint rotating pull-to-refresh indicator"
+    "Reconnect live Gecko displays on foreground return without navigation",
+    "Recover killed tabs with bounded session-state or URL fallback; prevent stale retries",
+    "Persist selected tabs across Activity recreation without replaying an old deep link",
+    "Preserve UI, settings, engine and original signing key"
   ],
   "attempt": 1
 }

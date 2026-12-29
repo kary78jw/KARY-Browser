@@ -47,6 +47,7 @@ public class TabSessionBindingTest {
         testPullGestures();
         testChromeScroll();
         testForegroundRecovery();
+        testRestoreWatchdog();
         System.out.println("Tab session binding, pull-refresh, scroll chrome and foreground recovery checks passed");
     }
     private static void testPullGestures(){
@@ -142,6 +143,25 @@ public class TabSessionBindingTest {
         check(engine.begin(1000,true)); // explicit retry is allowed
         engine.opened();engine.markLost();check(!engine.begin(30999,false));
         check(engine.begin(31000,false));engine.opened();check(!engine.lost());
+    }
+    private static void testRestoreWatchdog(){
+        TabSessionBinding.RestoreWatchdog w=new TabSessionBinding.RestoreWatchdog();
+        check(w.arm()==0);
+        w.begin(true);int a=w.arm();check(a!=0&&w.arm()==0);
+        w.disarm();int b=w.arm();check(b!=a);
+        check(w.timeout(a)==TabSessionBinding.RestoreWatchdog.Result.NONE);
+        check(w.timeout(b)==TabSessionBinding.RestoreWatchdog.Result.FALLBACK);
+        int c=w.arm();check(c!=0&&c!=b);
+        check(w.timeout(b)==TabSessionBinding.RestoreWatchdog.Result.NONE);
+        check(w.timeout(c)==TabSessionBinding.RestoreWatchdog.Result.FAILED);
+        check(w.arm()==0);
+        w.begin(false);int d=w.arm();
+        check(w.timeout(d)==TabSessionBinding.RestoreWatchdog.Result.FAILED);
+        w.begin(true);int e=w.arm();w.finish();
+        check(w.timeout(e)==TabSessionBinding.RestoreWatchdog.Result.NONE&&w.arm()==0);
+        w.begin(true);int f=w.arm();w.begin(false);int g=w.arm();
+        check(w.timeout(f)==TabSessionBinding.RestoreWatchdog.Result.NONE);
+        check(w.timeout(g)==TabSessionBinding.RestoreWatchdog.Result.FAILED);
     }
     static void check(boolean b){if(!b)throw new AssertionError();}
 }

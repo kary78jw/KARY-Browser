@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
       GeckoSession session=new GeckoSession();
       final SecureDnsPolicy.Attempt dnsAttempt=new SecureDnsPolicy.Attempt();
       final TabSessionBinding.EngineRecovery recovery=new TabSessionBinding.EngineRecovery();
+      final TabSessionBinding.RestoreWatchdog restoreWatchdog=new TabSessionBinding.RestoreWatchdog();
       GeckoSession.SessionState lastSessionState; // RAM only; never store form/session state on disk.
       boolean waitingRecoveryPage,verifyAfterLoad,wasOpened;
       String url="",title="새 탭",mediaTitle="",pendingUrl=null;
@@ -110,7 +111,8 @@ public class MainActivity extends Activity {
       boolean resumeReset=prefs.getBoolean(RESET_PENDING,false);
       buildUI();if(!resumeReset)restoreTabs();setupExtensions();setupOfflineCapture();updater=new SelfUpdate(this);offlinePages=new OfflinePages(this,this::openSavedOnline,offlineCapture);
       if(resumeReset){clearBrowsingData();return;}
-      Uri data=getIntent().getData();if(data!=null&&BrowserRules.webUrl(data.toString()))go(data.toString());
+      // Do not replay the original deep link over a restored tab.
+      Uri data=getIntent().getData();if(state==null&&data!=null&&BrowserRules.webUrl(data.toString()))go(data.toString());
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private int pixelsToDp(int pixels){return Math.max(1,Math.round(pixels/getResources().getDisplayMetrics().density));}
@@ -209,6 +211,7 @@ public class MainActivity extends Activity {
       resetScrollChrome();
       if(root!=null)root.requestApplyInsets();
       scheduleResizeUi();
+      handler.post(this::restoreForegroundDisplay);
     }
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
     private GradientDrawable rounded(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
@@ -509,7 +512,7 @@ public class MainActivity extends Activity {
       t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
         @Override public void onLocationChange(GeckoSession s,String url,List<GeckoSession.PermissionDelegate.ContentPermission> p,Boolean gesture){
           if(!liveTab(t)||t.recovery.lost()||url==null||ignoreInitialBlank(t,url))return;
-          t.waitingRecoveryPage=false;
+          if(BrowserRules.webUrl(url))finishRecoveryNavigation(t);
           if(!url.equals(t.url)){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}
           t.url=url;if(!t.home){t.title=url;sync();persistTabs();}
         }
@@ -525,7 +528,7 @@ public class MainActivity extends Activity {
           return GeckoResult.fromValue(AllowOrDeny.DENY);
         }
         @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError error){
-          if(liveTab(t)&&!t.recovery.lost()&&BrowserRules.webUrl(uri))t.waitingRecoveryPage=false;
+          if(liveTab(t)&&!t.recovery.lost()&&BrowserRules.webUrl(uri))finishRecoveryNavigation(t);
           handleDnsFailure(t,s,uri,error);
           return null; // Keep Gecko's normal failure/security policy; never add certificate exceptions.
         }
@@ -549,7 +552,8 @@ public class MainActivity extends Activity {
       t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
         @Override public void onPageStart(GeckoSession s,String u){
           if(!liveTab(t)||t.recovery.lost()||ignoreInitialBlank(t,u))return;
-          t.waitingRecoveryPage=false;t.wasOpened=true;t.scrollY=0;
+          if(BrowserRules.webUrl(u))finishRecoveryNavigation(t);
+          t.wasOpened=true;t.scrollY=0;
           if(t==active){displayGeneration++;gecko.cancelPull();resetScrollChrome();}
           t.progress=1;t.dnsAttempt.started(u,dnsPolicy.active);if(u!=null)t.url=u;sync();
         }
@@ -587,7 +591,8 @@ public class MainActivity extends Activity {
       else if(select)select(t);else sync();persistTabs();return t;
     }
     private boolean ignoreInitialBlank(Tab t,String url){
-      return "about:blank".equals(url)&&(t.pendingUrl!=null||t.waitingRecoveryPage);
+      return ("about:blank".equals(url)&&(t.pendingUrl!=null||t.waitingRecoveryPage))
+        ||(t.waitingRecoveryPage&&!BrowserRules.webUrl(url));
     }
     private boolean stateMatchesUrl(GeckoSession.SessionState state,String url){
       if(state==null||!BrowserRules.webUrl(url))return false;
@@ -603,9 +608,9 @@ public class MainActivity extends Activity {
     // Gecko closes the native content session before calling either delegate.
     // Preserve the tab and its last known URL instead of closing it or leaving a dead view.
     private void onTabEngineLost(Tab t,GeckoSession session){
-      if(!liveTab(t)||t.session!=session||session.isOpen())return;
+      if(!liveTab(t)||t.session!=session||session.isOpen()||t.recovery.lost())return;
       if(t.waitingRecoveryPage)t.lastSessionState=null; // a failed state restore must not be replayed
-      t.recovery.markLost();t.waitingRecoveryPage=false;t.verifyAfterLoad=false;
+      t.recovery.markLost();finishRecoveryNavigation(t);t.verifyAfterLoad=false;
       if(BrowserRules.webUrl(t.pendingUrl)&&!t.deferred)t.home=false;
       t.progress=100;t.back=false;t.forward=false;
       t.dnsAttempt.complete();clearMedia(t);
@@ -644,17 +649,55 @@ public class MainActivity extends Activity {
         t.wasOpened=true;t.recovery.opened();t.pendingUrl=null;
         t.dnsAttempt.begin(url,dnsPolicy.active,state==null);
         select(t,true);
-        if(state!=null)t.session.restoreState(state);else t.session.loadUri(url);
-        sync();persistTabs();return true;
+        t.restoreWatchdog.begin(state!=null);
+        if(state!=null){
+          try{t.session.restoreState(state);}
+          catch(RuntimeException e){
+            // A synchronous state-restore rejection can use the saved web URL immediately.
+            t.lastSessionState=null;t.restoreWatchdog.begin(false);
+            t.dnsAttempt.begin(url,dnsPolicy.active,true);t.session.loadUri(url);
+          }
+        }else t.session.loadUri(url);
+        armRecoveryWatchdog(t);sync();persistTabs();return true;
       }catch(RuntimeException e){
         android.util.Log.w("KaryBrowser","Unable to recover terminated content session",e);
         if(gecko.getSession()==t.session)bindTabDisplay(null,true);
+        t.lastSessionState=null;t.recovery.markLost();finishRecoveryNavigation(t);t.verifyAfterLoad=false;t.progress=100;t.url=url;
         try{if(t.session.isOpen())t.session.close();}catch(RuntimeException ignored){}
-        t.lastSessionState=null;t.recovery.markLost();t.waitingRecoveryPage=false;t.verifyAfterLoad=false;t.progress=100;t.url=url;
         showEngineRecoveryPanel(t);sync();persistTabs();
         if(manual)toast("페이지를 다시 연결할 수 없습니다.");
         return false;
       }
+    }
+    private void finishRecoveryNavigation(Tab t){
+      t.waitingRecoveryPage=false;t.restoreWatchdog.finish();
+    }
+    // Only a reopened engine without a navigation callback can use the bounded
+    // URL fallback. Never automatically reload a live or already navigating page.
+    private void armRecoveryWatchdog(Tab t){
+      if(!foregroundReady()||!liveTab(t)||active!=t||!t.waitingRecoveryPage)return;
+      final int token=t.restoreWatchdog.arm();
+      if(token==0)return;
+      final GeckoSession session=t.session;final String url=t.url;
+      handler.postDelayed(()->{
+        if(!liveTab(t)||active!=t||t.session!=session||!url.equals(t.url)||!t.waitingRecoveryPage
+          ||!foregroundReady()||!session.isOpen()||t.recovery.lost())return;
+        TabSessionBinding.RestoreWatchdog.Result result=t.restoreWatchdog.timeout(token);
+        if(result==TabSessionBinding.RestoreWatchdog.Result.NONE)return;
+        t.lastSessionState=null;
+        if(result==TabSessionBinding.RestoreWatchdog.Result.FALLBACK){
+          try{
+            t.dnsAttempt.begin(url,dnsPolicy.active,true);
+            session.loadUri(url);armRecoveryWatchdog(t);return;
+          }catch(RuntimeException e){android.util.Log.w("KaryBrowser","Recovery URL fallback failed",e);}
+        }
+        // Preserve the tab and offer a manual retry rather than looping.
+        finishRecoveryNavigation(t);t.verifyAfterLoad=false;t.recovery.markLost();
+        t.progress=100;t.dnsAttempt.complete();clearMedia(t);
+        if(gecko.getSession()==session)bindTabDisplay(null,true);
+        try{if(session.isOpen())session.close();}catch(RuntimeException e){android.util.Log.w("KaryBrowser","Unable to close stalled recovery session",e);}
+        showEngineRecoveryPanel(t);sync();persistTabs();
+      },12000);
     }
     private int dnsMode(){return dnsPolicy.enabled?GeckoRuntimeSettings.TRR_MODE_FIRST:GeckoRuntimeSettings.TRR_MODE_DISABLED;}
     private void applyDnsRuntime(){
@@ -921,7 +964,7 @@ public class MainActivity extends Activity {
     private void retryTabDisplay(Tab t,boolean verifyAfter){
       final PullRefreshView failed=gecko;
       handler.postDelayed(()->{
-        if(!liveTab(t)||active!=t||t.home||t.deferred||t.recovery.lost()||gecko!=failed||!foreground||tabsDialog!=null)return;
+        if(!liveTab(t)||active!=t||t.home||t.deferred||t.recovery.lost()||gecko!=failed||!foregroundReady()||!t.session.isOpen())return;
         if(bindTabDisplay(t.session,true)){
           activateBoundDisplay(t);sync();
           if(verifyAfter)scheduleDisplayCheck(t);
@@ -934,11 +977,13 @@ public class MainActivity extends Activity {
       if(!liveTab(t))return;
       gecko.resetPullVisual();displayGeneration++;hideKey();Tab previous=active;
       if(previous!=null&&previous!=t){
-        captureTabPreview(previous);
+        previous.restoreWatchdog.disarm();captureTabPreview(previous);
         if(fullscreen){if(previous.session.isOpen())previous.session.exitFullScreen();setFull(false);}
         if(previous.session.isOpen())runtime.getWebExtensionController().setTabActive(previous.session,false);
       }
       active=t;resetScrollChrome();boolean attached=true;
+      // A non-selected content process can be closed while its tab is hidden.
+      if(!t.home&&!t.deferred&&t.wasOpened&&!t.session.isOpen()&&!t.recovery.lost())onTabEngineLost(t,t.session);
       if(t.home||t.deferred||t.recovery.lost()){
         bindTabDisplay(null,false);
         if(t.deferred)showDeferredPanel(t);
@@ -962,6 +1007,7 @@ public class MainActivity extends Activity {
         else if(previous!=t||forceDisplay){
           handler.postDelayed(()->captureTabPreview(t),450);scheduleDisplayCheck(t);
         }
+        if(t.waitingRecoveryPage)armRecoveryWatchdog(t);
       }
     }
     // Wait for the Activity window to regain focus after the full-screen tab dialog.
@@ -979,7 +1025,7 @@ public class MainActivity extends Activity {
     }
     private boolean displayCheckTarget(Tab t,int generation){
       return generation==displayGeneration&&liveTab(t)&&active==t&&!t.home&&!t.deferred
-        &&t.pendingUrl==null&&t.progress>=100&&!t.playing&&foreground&&hasWindowFocus()
+        &&t.pendingUrl==null&&!t.waitingRecoveryPage&&t.progress>=100&&!t.playing&&foregroundReady()
         &&tabsDialog==null&&gecko.getVisibility()==View.VISIBLE&&gecko.isAttachedToWindow()
         &&gecko.getSession()==t.session&&t.session.isOpen();
     }
@@ -1142,10 +1188,12 @@ public class MainActivity extends Activity {
       return true;
     }
     private void go(String url){if(!BrowserRules.webUrl(url)||active==null||!liveTab(active)||prefs.getBoolean(RESET_PENDING,false))return;Tab t=active;
-      if(t.recovery.lost()){
+      if(t.recovery.lost()||(!t.deferred&&t.wasOpened&&!t.session.isOpen())){
         t.home=false;t.deferred=false;t.url=url;t.title=BrowserRules.siteName(url,"");t.pendingUrl=url;t.lastSessionState=null;
-        recoverLostTab(t,true);return;
+        if(!t.recovery.lost())onTabEngineLost(t,t.session);
+        persistTabs();recoverLostTab(t,true);return;
       }
+      finishRecoveryNavigation(t);t.verifyAfterLoad=false;
       if(t.deferred){t.deferred=false;t.home=false;t.url=url;t.title=BrowserRules.siteName(url,t.title);t.pendingUrl=url;t.progress=1;if(!t.session.isOpen())t.session.open(runtime);select(t);}
       if(extensionsBusyFor(url)||captureBusy){t.pendingUrl=url;persistTabs();toast("확장 기능 준비 중");return;}
       hideKey();t.pendingUrl=null;if(!url.equals(t.url)||t.home){t.thumbnail=null;t.thumbnailUrl="";t.previewGeneration++;}t.home=false;t.url=url;t.title=url;t.progress=1;t.dnsAttempt.begin(url,dnsPolicy.active,true);select(t);t.session.loadUri(url);sync();persistTabs();}
@@ -1725,7 +1773,7 @@ public class MainActivity extends Activity {
       if(t.recovery.lost()){recoverLostTab(t,false);return;}
       if(!t.session.isOpen()){
         // A previously live session may have been killed while the Activity was hidden.
-        if(refreshDisplay&&t.wasOpened&&(BrowserRules.webUrl(t.url)||BrowserRules.webUrl(t.pendingUrl)))onTabEngineLost(t,t.session);
+        if(t.wasOpened&&(BrowserRules.webUrl(t.url)||BrowserRules.webUrl(t.pendingUrl)))onTabEngineLost(t,t.session);
         return;
       }
       if(refreshDisplay||gecko.getSession()!=t.session||gecko.getVisibility()!=View.VISIBLE||!gecko.isAttachedToWindow()){
@@ -1734,7 +1782,8 @@ public class MainActivity extends Activity {
         sync();
       }
       activateBoundDisplay(t);
-      if(refreshDisplay&&t.progress<100)t.verifyAfterLoad=true;
+      if(t.progress<100)t.verifyAfterLoad=true;
+      if(t.waitingRecoveryPage)armRecoveryWatchdog(t);
       if(!returning||refreshDisplay)scheduleDisplayCheck(t);
     }
     @Override protected void onResume(){
@@ -1742,14 +1791,16 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause(){
       foregroundDisplay.pause();displayGeneration++;
+      if(active!=null)active.restoreWatchdog.disarm();persistTabs();
       if(gecko!=null)gecko.resetPullVisual();scrollChrome.cancelGesture();
       super.onPause();
     }
     @Override public void onWindowFocusChanged(boolean focused){
       super.onWindowFocusChanged(focused);
-      if(!focused&&gecko!=null){gecko.resetPullVisual();scrollChrome.cancelGesture();}
+      if(!focused&&gecko!=null){if(active!=null)active.restoreWatchdog.disarm();gecko.resetPullVisual();scrollChrome.cancelGesture();}
       if(focused&&!closing)handler.post(this::restoreForegroundDisplay);
     }
+    @Override protected void onSaveInstanceState(Bundle outState){persistTabs();super.onSaveInstanceState(outState);}
     @Override protected void onStart(){super.onStart();foreground=true;if(updater!=null)updater.foreground(true);if(active!=null&&!active.home&&active.session.isOpen())active.session.setActive(true);if(desired[1]&&mediaOwner!=null&&mediaOwner.playing)PlaybackService.update(this,mediaOwner.media,mediaLabel(mediaOwner),true,true);}
     @Override protected void onStop(){persistTabs();foreground=false;gecko.resetPullVisual();resetScrollChrome();displayGeneration++;if(updater!=null)updater.foreground(false);if(mediaOwner!=null&&mediaOwner.media!=null){if(desired[1]&&mediaOwner.playing){mediaOwner.session.setActive(true);}else if(!desired[1])mediaOwner.media.pause();}super.onStop();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.onActivityResult(request,result,data);}
