@@ -157,6 +157,7 @@ public class MainActivity extends Activity {
           if(dialog.isShowing())applySheetLayout(dialog,next);else responsiveSheets.remove(dialog);
         }
         if(updater!=null)updater.resizeDialog(next);
+        if(offlinePages!=null)offlinePages.resizeListing(next);
       }
       refreshTabletTabs();reflowTabGrid();
     }
