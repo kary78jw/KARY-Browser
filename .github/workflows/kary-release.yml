@@ -113,17 +113,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$OUT/tests"
           SRC=app/src/main/java/app/kary/browser/gecko
-          javac -d "$OUT/tests" "$SRC/BrowserRules.java" "$SRC/UpdatePolicy.java" "$SRC/OfflineArchive.java" "$SRC/TabSessionBinding.java" "$SRC/SecureDnsPolicy.java" "$SRC/ChzzkFilterPolicy.java" "$SRC/ResponsiveLayout.java" "$SRC/SiteIconPolicy.java" tests/SiteIconPolicyTest.java tests/BrowserRulesTest.java tests/UpdatePolicyTest.java tests/OfflineArchiveTest.java tests/TabSessionBindingTest.java tests/SecureDnsPolicyTest.java tests/ChzzkFilterPolicyTest.java tests/ResponsiveLayoutTest.java
+          javac -d "$OUT/tests" "$SRC/BrowserRules.java" "$SRC/UpdatePolicy.java" "$SRC/OfflineArchive.java" "$SRC/TabSessionBinding.java" "$SRC/SecureDnsPolicy.java" "$SRC/ResponsiveLayout.java" "$SRC/SiteIconPolicy.java" tests/SiteIconPolicyTest.java tests/BrowserRulesTest.java tests/UpdatePolicyTest.java tests/OfflineArchiveTest.java tests/TabSessionBindingTest.java tests/SecureDnsPolicyTest.java tests/ResponsiveLayoutTest.java
           java -cp "$OUT/tests" app.kary.browser.gecko.BrowserRulesTest
           java -cp "$OUT/tests" app.kary.browser.gecko.UpdatePolicyTest
           java -cp "$OUT/tests" app.kary.browser.gecko.OfflineArchiveTest
           java -cp "$OUT/tests" app.kary.browser.gecko.TabSessionBindingTest
           java -cp "$OUT/tests" app.kary.browser.gecko.SecureDnsPolicyTest
-          java -cp "$OUT/tests" app.kary.browser.gecko.ChzzkFilterPolicyTest
           java -cp "$OUT/tests" app.kary.browser.gecko.ResponsiveLayoutTest
           java -cp "$OUT/tests" app.kary.browser.gecko.SiteIconPolicyTest
           node tests/test_site_icons.cjs
-          node tests/test_chzzk_filter.cjs
           node --check app/src/main/assets/offline-capture/capture.js
           python3 tests/test_release_automation.py
       - name: Build and lint against actual pinned GeckoView AAR

@@ -7,9 +7,10 @@ root=Path(__file__).resolve().parents[1]/'app/src/main/assets'
 with ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None, 'corrupt zip member'
     names=set(z.namelist())
+    assert not any(n.startswith('assets/chzzk-filter/') for n in names), 'retired CHZZK extension bundled'
     for name in ('assets/omni.ja','lib/arm64-v8a/libxul.so','lib/arm64-v8a/libmozglue.so','classes.dex'):
         assert name in names, 'missing '+name
-    for extension in ('ublock','background-play','offline-capture','chzzk-filter'):
+    for extension in ('ublock','background-play','offline-capture'):
         files=[p for p in (root/extension).rglob('*') if p.is_file()]
         for p in files:
             n='assets/'+p.relative_to(root).as_posix()
