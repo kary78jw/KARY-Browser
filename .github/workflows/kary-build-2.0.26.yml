@@ -1,0 +1,110 @@
+name: Build KARY Browser 2.0.26 ARM64 with original signing key
+run-name: Build KARY Browser 2.0.26 ARM64 (artifact only)
+on:
+  push:
+    branches: [build-2.0.26-arm64]
+    paths: ['.github/workflows/kary-build-2.0.26.yml', 'app/**', 'tests/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kary-build-2-0-26
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/build-2.0.26-arm64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify latest develop source and version
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 830bd65931b94eee65a7f0e516ab8f367d4e3a3a HEAD
+          grep -F "versionName '2.0.26'" app/build.gradle
+          grep -F 'versionCode 27' app/build.gradle
+          grep -F "abiFilters 'arm64-v8a'" app/build.gradle
+          python3 tools/restore_initial_assets.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android SDK
+        run: sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-37.2" "build-tools;36.0.0" "platform-tools"
+      - name: Run browser, security and release policy tests
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kary-tests"
+          SRC=app/src/main/java/app/kary/browser/gecko
+          javac -d "$RUNNER_TEMP/kary-tests" "$SRC/BrowserRules.java" "$SRC/UpdatePolicy.java" "$SRC/OfflineArchive.java" "$SRC/TabSessionBinding.java" "$SRC/SecureDnsPolicy.java" "$SRC/ResponsiveLayout.java" "$SRC/SiteIconPolicy.java" "$SRC/PrivacyRules.java" tests/*Test.java
+          for test in tests/*Test.java; do
+            java -cp "$RUNNER_TEMP/kary-tests" "app.kary.browser.gecko.$(basename "$test" .java)"
+          done
+          node tests/test_site_icons.cjs
+          node --check app/src/main/assets/offline-capture/capture.js
+          npm install --prefix "$RUNNER_TEMP/kary-fixtures" --no-save --no-audit --no-fund jsdom@26.1.0
+          NODE_PATH="$RUNNER_TEMP/kary-fixtures/node_modules" node tests/test_offline_capture.cjs
+          python3 tests/test_release_automation.py
+      - name: Build and lint exact pinned GeckoView
+        run: gradle --no-daemon :app:assembleRelease :app:lintRelease
+      - name: Verify ARM64 package and engine resources
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          python3 tests/verify_apk.py "$apk"
+          python3 tools/engine_info.py "$apk" --expected "$(python3 -c 'import json;print(json.load(open("app/src/main/assets/kary-engine-versions.json"))["geckoView"])')"
+      - name: Sign with original release key, verify APK and save build metadata
+        env:
+          KARY_KEYSTORE_B64: ${{ secrets.KARY_KEYSTORE_B64 }}
+          KARY_KEYSTORE_PASSWORD: ${{ secrets.KARY_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KARY_KEYSTORE_B64" && test -n "$KARY_KEYSTORE_PASSWORD"
+          keydir="$(mktemp -d)"
+          trap 'rm -rf "$keydir"' EXIT
+          umask 077
+          printf '%s' "$KARY_KEYSTORE_B64" | base64 --decode > "$keydir/kary.p12"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p build-delivery
+          apk=build-delivery/KARY-Browser-2.0.26-arm64.apk
+          "$bt/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$keydir/aligned.apk"
+          "$bt/apksigner" sign --ks "$keydir/kary.p12" --ks-key-alias karybrowser --ks-pass env:KARY_KEYSTORE_PASSWORD --out "$apk" "$keydir/aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          python3 - "$apk" "$bt/aapt" "$bt/apksigner" <<'PY'
+          import json, pathlib, sys, zipfile
+          sys.path.insert(0, "tools")
+          from make_update_manifest import make, SIGNER
+          apk=pathlib.Path(sys.argv[1])
+          info=make(apk, "https://github.com/kary78jw/KARY-Browser/actions", "Artifact only; not an automatic update release.", sys.argv[2], sys.argv[3])
+          assert info["versionName"]=="2.0.26" and info["versionCode"]==27
+          with zipfile.ZipFile(apk) as z:
+              abis={name.split("/")[1] for name in z.namelist() if name.startswith("lib/") and name.endswith(".so")}
+              assert abis=={"arm64-v8a"}, abis
+          info.pop("apkUrl")
+          info["signerSha256"]=SIGNER
+          info["abi"]="arm64-v8a"
+          info["sourceCommit"]="830bd65931b94eee65a7f0e516ab8f367d4e3a3a"
+          pathlib.Path("build-delivery/build-info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2)+"\n")
+          print(json.dumps(info, ensure_ascii=False))
+          PY
+          sha256sum "$apk" > build-delivery/SHA256SUMS.txt
+      - name: Upload signed APK artifact only
+        uses: actions/upload-artifact@v4
+        with:
+          name: KARY-Browser-2.0.26-arm64
+          path: build-delivery/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
