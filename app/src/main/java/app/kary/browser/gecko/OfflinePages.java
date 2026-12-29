@@ -150,13 +150,13 @@ final class OfflinePages {
         });
     }
     private void delete(OfflineArchive.Entry e){
-        new AlertDialog.Builder(host).setTitle("저장한 페이지 삭제").setMessage(e.title+"\n이 기기의 오프라인 저장본을 삭제할까요?")
+        PopupStyle.alert(host).setTitle("저장한 페이지 삭제").setMessage(e.title+"\n이 기기의 오프라인 저장본을 삭제할까요?")
             .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->{
                 io.execute(()->{boolean ok=archive.delete(e);ui(()->{toast(ok?"저장본을 삭제했습니다.":"삭제에 실패했습니다.");refreshList();});});
             }).show();
     }
     private void actions(OfflineArchive.Entry e){
-        new AlertDialog.Builder(host).setTitle(e.title).setItems(new String[]{"온라인으로 보기","삭제"},(d,n)->{
+        PopupStyle.alert(host).setTitle(e.title).setItems(new String[]{"온라인으로 보기","삭제"},(d,n)->{
             if(n==0)original(e);else if(n==1)delete(e);
         }).show();
     }

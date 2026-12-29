@@ -185,7 +185,7 @@ public class MainActivity extends Activity {
     private Dialog sheet(String title,LinearLayout body){return sheet(title,body,null);}
     private Dialog sheet(String title,LinearLayout body,View footer){
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-      LinearLayout outer=column();outer.setPadding(dp(12),dp(6),dp(12),dp(12));outer.setBackground(rounded(BG,24));
+      LinearLayout outer=column();outer.setPadding(dp(12),dp(6),dp(12),dp(12));outer.setBackground(PopupStyle.background(this));outer.setClipToOutline(true);
       LinearLayout header=row();TextView headline=sheetText(title,20,INK);headline.setTypeface(null,Typeface.BOLD);header.addView(headline,new LinearLayout.LayoutParams(0,dp(48),1));
       outer.addView(header);
       ScrollView scroll=new ScrollView(this){
@@ -1138,7 +1138,7 @@ public class MainActivity extends Activity {
       input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
       input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
       input.setText(bookmarkLabel(item));input.selectAll();body.addView(input,new LinearLayout.LayoutParams(-1,dp(54)));
-      AlertDialog editor=new AlertDialog.Builder(this).setTitle("북마크 이름 수정").setView(body)
+      AlertDialog editor=PopupStyle.alert(this).setTitle("북마크 이름 수정").setView(body)
         .setNegativeButton("취소",null).setPositiveButton("저장",null).create();
       editor.setOnShowListener(v->{
         input.requestFocus();
@@ -1155,10 +1155,10 @@ public class MainActivity extends Activity {
     }
     private void bookmarkActions(String url,Runnable refresh){
       JSONObject item=findBookmark(url);if(item==null)return;
-      new AlertDialog.Builder(this).setTitle(bookmarkLabel(item)).setItems(new String[]{"이름 수정","삭제"},(d,which)->{
+      PopupStyle.alert(this).setTitle(bookmarkLabel(item)).setItems(new String[]{"이름 수정","삭제"},(d,which)->{
         if(which==0){editBookmarkName(url,refresh);return;}
         JSONObject current=findBookmark(url);if(current==null)return;
-        new AlertDialog.Builder(this).setTitle("북마크 삭제").setMessage(bookmarkLabel(current)+"\n이 북마크를 삭제할까요?")
+        PopupStyle.alert(this).setTitle("북마크 삭제").setMessage(bookmarkLabel(current)+"\n이 북마크를 삭제할까요?")
           .setNegativeButton("취소",null).setPositiveButton("삭제",(confirm,w)->{
             for(int i=bookmarks.length()-1;i>=0;i--){JSONObject entry=bookmarks.optJSONObject(i);if(entry!=null&&url.equals(entry.optString("url")))bookmarks.remove(i);}
             saveBookmarkChanges();refresh.run();toast("북마크를 삭제했습니다.");
@@ -1192,7 +1192,7 @@ public class MainActivity extends Activity {
       showSheet(d);
     }
     private void confirmBrowsingDataReset(){
-      new AlertDialog.Builder(this).setTitle("모든 탐색 데이터 삭제")
+      PopupStyle.alert(this).setTitle("모든 탐색 데이터 삭제")
         .setMessage("이 기기에서 방문·동영상 재생 기록, 쿠키, 캐시, 사이트 데이터, 로그인 세션을 지웁니다. 재생 중인 영상도 종료되고 웹사이트에서 로그아웃됩니다.\n\n열린 탭의 주소·제목·순서와 북마크·오프라인 페이지·다운로드 파일은 유지합니다. 탭은 다시 열 때 연결됩니다. 웹사이트 계정이나 서버에 저장된 시청 기록은 해당 사이트에서 별도로 삭제해 주세요.")
         .setNegativeButton("취소",null).setPositiveButton("모두 삭제",(d,w)->clearBrowsingData()).show();
     }
@@ -1226,7 +1226,7 @@ public class MainActivity extends Activity {
         }
       }
       PlaybackService.clear(this);
-      clearingDialog=new AlertDialog.Builder(this).setTitle("탐색 데이터 삭제 중")
+      clearingDialog=PopupStyle.alert(this).setTitle("탐색 데이터 삭제 중")
         .setMessage("탭 정보는 유지하고 쿠키와 웹사이트 저장 데이터를 정리하고 있습니다.").setCancelable(false).create();
       clearingDialog.show();
       final boolean stopped=closedSessions;
@@ -1251,7 +1251,7 @@ public class MainActivity extends Activity {
     }
     private void showResetFailure(){
       if(closing)return;
-      new AlertDialog.Builder(this).setTitle("탐색 데이터 삭제 미완료")
+      PopupStyle.alert(this).setTitle("탐색 데이터 삭제 미완료")
         .setMessage("일부 데이터 삭제를 확인하지 못했습니다. 다시 시도하거나 앱을 닫아 주세요. 삭제가 완료될 때까지 이전 탭을 복원하지 않습니다.")
         .setCancelable(false).setPositiveButton("다시 시도",(d,w)->clearBrowsingData())
         .setNegativeButton("앱 종료",(d,w)->finish()).show();
@@ -1294,8 +1294,8 @@ public class MainActivity extends Activity {
     private void menu(){
       if(clearingBrowsingData||prefs.getBoolean(RESET_PENDING,false))return;hideKey();
       Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-      LinearLayout panel=column();menuPanel=panel;menuDialog=d;panel.setPadding(dp(8),dp(8),dp(8),dp(8));panel.setBackground(rounded(BG,18));
-      ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(false);scroll.setBackground(rounded(BG,18));scroll.setClipToOutline(true);scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
+      LinearLayout panel=column();menuPanel=panel;menuDialog=d;panel.setPadding(dp(8),dp(8),dp(8),dp(8));panel.setBackground(PopupStyle.background(this));panel.setClipToOutline(true);
+      ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(false);scroll.setBackground(PopupStyle.background(this));scroll.setClipToOutline(true);scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
       int[] items={2,8,9,5,7,4,3,6};
       String[] labels={"북마크","현재 페이지 추가","저장한 페이지","데스크탑 모드","광고 차단","설정","방문 기록","앱 정보"};
       for(int i=0;i<items.length;i++){

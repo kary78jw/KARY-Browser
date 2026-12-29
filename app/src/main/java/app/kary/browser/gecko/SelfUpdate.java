@@ -179,7 +179,7 @@ final class SelfUpdate {
         releaseNotesView=label("",13,SECONDARY);add(advanced,releaseNotesView);
         add(advanced,label("엔진과 내장 확장은 새 APK에 포함됩니다. 앱과 동일한 서명, 더 높은 버전만 설치할 수 있습니다.",12,SECONDARY));
         ScrollView scroll=new ScrollView(host);scroll.setFillViewport(false);scroll.addView(body);
-        dialog=new AlertDialog.Builder(host).setTitle("앱 정보").setView(scroll).create();
+        dialog=PopupStyle.alert(host).setTitle("앱 정보").setView(scroll).create();
         dialog.setCanceledOnTouchOutside(true);
         dialog.setOnDismissListener(x->{dialog=null;feedInput=null;statusView=null;});
         body.requestFocus();dialog.show();dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
