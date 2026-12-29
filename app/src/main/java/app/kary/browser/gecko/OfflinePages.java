@@ -302,26 +302,18 @@ final class OfflinePages {
             }catch(Exception|OutOfMemoryError e){ui(()->{if(!done&&!req.canceled)req.hint.setText("이 페이지를 표시할 수 없습니다.");});}
         }
     }
-    // The offline HTML viewer has a separate Android WebView profile.
-    // Keep explicitly saved archive files, but remove its browsing/storage data.
-    @SuppressWarnings("deprecation")
-    void clearViewerData(Runnable success,Runnable failure){
+    // Preserve saved archives, cookies and login-related storage in the
+    // separate Android WebView profile. Clear browsing history/cache only.
+    void clearViewerHistoryAndCache(Runnable success,Runnable failure){
         if(closed){failure.run();return;}
         suppressReturn=true;
         try{
             if(reading!=null)reading.dismiss();else if(reader!=null)reader.close();
             if(listing!=null)listing.dismiss();
             WebView web=new WebView(host);
-            try{web.clearCache(true);web.clearHistory();web.clearFormData();}
+            try{web.clearCache(true);web.clearHistory();}
             finally{web.destroy();}
-            WebStorage.getInstance().deleteAllData();
-            WebViewDatabase db=WebViewDatabase.getInstance(host);
-            db.clearFormData();db.clearHttpAuthUsernamePassword();db.clearUsernamePassword();
-            CookieManager cookies=CookieManager.getInstance();
-            cookies.removeAllCookies(removed->{
-                try{cookies.flush();}catch(RuntimeException e){failure.run();return;}
-                success.run();
-            });
+            success.run();
         }catch(RuntimeException e){failure.run();}
     }
     void close(){

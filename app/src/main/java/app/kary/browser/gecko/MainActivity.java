@@ -1186,15 +1186,15 @@ public class MainActivity extends Activity {
       if(fav){Dialog d=sheet("북마크",list);renderBookmarks(list,d);showSheet(d);return;}
       TextView clear=action("기록 삭제",false,()->{});
       Dialog d=sheet("방문 기록",list,clear);
-      clear.setContentDescription("방문 기록 및 모든 탐색 데이터 삭제");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
+      clear.setContentDescription("방문 기록 및 캐시 삭제 · 로그인 정보 유지");clear.setOnClickListener(v->{d.dismiss();confirmBrowsingDataReset();});
       if(history.length()==0)list.addView(sheetText("저장된 항목이 없습니다.",14,MUTED),new LinearLayout.LayoutParams(-1,dp(56)));
       for(int i=history.length()-1;i>=0;i--){JSONObject item=history.optJSONObject(i);if(item==null)continue;TextView label=sheetText(item.optString("title"),15,INK);label.setMaxLines(2);list.addView(label,new LinearLayout.LayoutParams(-1,dp(52)));label.setOnClickListener(v->{d.dismiss();go(item.optString("url"));});}
       showSheet(d);
     }
     private void confirmBrowsingDataReset(){
-      PopupStyle.alert(this).setTitle("모든 탐색 데이터 삭제")
-        .setMessage("이 기기에서 방문·동영상 재생 기록, 쿠키, 캐시, 사이트 데이터, 로그인 세션을 지웁니다. 재생 중인 영상도 종료되고 웹사이트에서 로그아웃됩니다.\n\n열린 탭의 주소·제목·순서와 북마크·오프라인 페이지·다운로드 파일은 유지합니다. 탭은 다시 열 때 연결됩니다. 웹사이트 계정이나 서버에 저장된 시청 기록은 해당 사이트에서 별도로 삭제해 주세요.")
-        .setNegativeButton("취소",null).setPositiveButton("모두 삭제",(d,w)->clearBrowsingData()).show();
+      PopupStyle.alert(this).setTitle("기록 삭제")
+        .setMessage("방문 기록과 뒤로·앞으로 이동 기록, 네트워크·이미지 캐시를 지웁니다. 재생 중인 영상은 종료됩니다.\n\n로그인에 필요한 쿠키·인증 정보·사이트 저장소와 열린 탭 정보, 북마크, 오프라인 페이지, 다운로드 파일은 유지합니다. 탭은 다시 열 때 연결됩니다. 사이트 자체 저장소와 서버에 남은 시청 기록은 지워지지 않으며 탭에만 저장된 로그인 상태는 다시 로그인이 필요할 수 있습니다.")
+        .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->clearBrowsingData()).show();
     }
     // Persist the reset marker first, so interrupted deletion never restores old tabs on launch.
     private void clearBrowsingData(){
@@ -1227,26 +1227,27 @@ public class MainActivity extends Activity {
       }
       PlaybackService.clear(this);
       clearingDialog=PopupStyle.alert(this).setTitle("탐색 데이터 삭제 중")
-        .setMessage("탭 정보는 유지하고 쿠키와 웹사이트 저장 데이터를 정리하고 있습니다.").setCancelable(false).create();
+        .setMessage("탭 정보와 로그인 정보는 유지하고 방문 기록 및 캐시를 정리하고 있습니다.").setCancelable(false).create();
       clearingDialog.show();
       final boolean stopped=closedSessions;
-      // The global flag covers cookies, network/image caches, DOM storage, auth and permissions.
-      // No old session may record or navigate while this asynchronous operation is running.
-      try{runtime.getStorageController().clearData(StorageController.ClearFlags.ALL).accept(
+      // Only network/image caches. Do NOT clear cookies, DOM storage, HTTP auth,
+      // permissions or site data: these can be required to stay signed in.
+      // No old session may record or navigate while this operation is running.
+      try{runtime.getStorageController().clearData(StorageController.ClearFlags.ALL_CACHES).accept(
         value->runOnUiThread(()->clearViewerStorage(stopped)),
         error->runOnUiThread(()->clearViewerStorage(false)));
       }catch(RuntimeException e){clearViewerStorage(false);}
     }
     private void clearViewerStorage(boolean engineOk){
       if(closing||!clearingBrowsingData)return;
-      offlinePages.clearViewerData(()->finishBrowsingDataReset(engineOk),()->finishBrowsingDataReset(false));
+      offlinePages.clearViewerHistoryAndCache(()->finishBrowsingDataReset(engineOk),()->finishBrowsingDataReset(false));
     }
     private void finishBrowsingDataReset(boolean success){
       if(closing||!clearingBrowsingData)return;
       if(success)success=prefs.edit().remove(RESET_PENDING).commit();
       clearingBrowsingData=false;
       if(clearingDialog!=null){clearingDialog.dismiss();clearingDialog=null;}
-      if(success){restoreTabs();toast("탐색 데이터 삭제 완료 · 탭 유지");}
+      if(success){restoreTabs();toast("기록 삭제 완료 · 로그인 정보 유지");}
       else showResetFailure();
     }
     private void showResetFailure(){
