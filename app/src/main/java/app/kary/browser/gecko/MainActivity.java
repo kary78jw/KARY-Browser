@@ -1802,16 +1802,15 @@ public class MainActivity extends Activity {
       return false;
     }
     private class MenuIcon extends View {
-      private final int item;private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+      private final int item;private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);private final ShieldArtwork shieldArtwork=new ShieldArtwork();
       MenuIcon(int n){super(MainActivity.this);item=n;setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
       @Override protected void onDraw(Canvas c){
         float size=dp(24);c.save();c.translate((getWidth()-size)/2f,(getHeight()-size)/2f);c.scale(size/24f,size/24f);
         paint.setColor(menuActive(item)?MINT:ADDRESS_ICON_COLOR);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
         Path p=new Path();
         switch(item){
-          case 2: // bookmark list
-            for(int i=0;i<10;i++){double angle=-Math.PI/2+i*Math.PI/5;float radius=i%2==0?9:4.5f;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)p.moveTo(x,y);else p.lineTo(x,y);}p.close();c.drawPath(p,paint);
-            break;
+          case 2: // bookmark list — same KARY Shield K as the address bar
+            shieldArtwork.draw(c,12f,12f,20f,ADDRESS_ICON_COLOR,0xff9cabad);break;
           case 3: // history
             c.drawArc(4,4,20,20,210,310,false,paint);p.moveTo(4,4);p.lineTo(4,9);p.lineTo(9,9);c.drawPath(p,paint);c.drawLine(12,8,12,12,paint);c.drawLine(12,12,15,14,paint);break;
           case 4: // settings
