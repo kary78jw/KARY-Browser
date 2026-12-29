@@ -55,6 +55,7 @@ public class TabSessionBindingTest {
         testPullGestures();
         testChromeScroll();
         testChromeMotion();
+        testChromeTapHold();
         testForegroundRecovery();
         testRestoreWatchdog();
         System.out.println("Tab session binding, pull-refresh, scroll chrome and foreground recovery checks passed");
@@ -194,6 +195,29 @@ public class TabSessionBindingTest {
         check(a.topVisible==b.topVisible&&a.bottomVisible==b.bottomVisible);
         check(a.topTranslation<b.topTranslation&&a.bottomTranslation>b.bottomTranslation);
         check(a.pageTranslation<b.pageTranslation);
+    }
+    private static void testChromeTapHold(){
+        TabSessionBinding.ChromeTapHold hold=new TabSessionBinding.ChromeTapHold();
+        check(!hold.held()&&!hold.defer());
+        // Tap a bottom-fixed web control while the browser toolbar is sliding.
+        hold.begin(200,950);
+        check(hold.held()&&!hold.moved(203,949,8));
+        check(hold.defer()&&hold.defer());
+        check(hold.finish()&&!hold.held()&&!hold.defer());
+        // A stationary tap with no pending target just resumes the paused animator.
+        hold.begin(200,950);
+        check(!hold.moved(200,950,8));
+        check(!hold.finish()&&!hold.held());
+        // Swiping in either direction or horizontally must release the hold
+        // after touch slop, rather than waiting until the finger is lifted.
+        for(float[] p:new float[][]{{200,941},{200,959},{209,950},{191,950}}){
+            hold.begin(200,950);
+            check(!hold.moved(200,942,8)&&hold.moved(p[0],p[1],8));
+            check(!hold.finish()&&!hold.moved(p[0],p[1],8)&&!hold.defer());
+        }
+        // Cancel, window focus loss, and display replacement clear pending motion.
+        hold.begin(200,950);check(hold.defer());check(hold.finish());
+        check(!hold.finish()&&!hold.held()&&!hold.defer());
     }
     private static void testForegroundRecovery(){
         TabSessionBinding.ForegroundDisplay resume=new TabSessionBinding.ForegroundDisplay();

@@ -106,6 +106,25 @@ final class TabSessionBinding {
             hidden=direction>0;distance=0;return true;
         }
     }
+    // A possible click must not have its surface moved underneath it by toolbar
+    // animation. As soon as the finger really moves, normal scroll motion resumes.
+    // Use raw screen coordinates, not coordinates inside the moving GeckoView.
+    static final class ChromeTapHold {
+        private boolean held,deferred;
+        private float x,y;
+        void begin(float x,float y){this.x=x;this.y=y;held=true;}
+        boolean held(){return held;}
+        boolean moved(float x,float y,float slop){
+            return held&&(Math.abs(x-this.x)>slop||Math.abs(y-this.y)>slop);
+        }
+        boolean defer(){
+            if(!held)return false;
+            deferred=true;return true;
+        }
+        boolean finish(){
+            boolean pending=deferred;held=false;deferred=false;return pending;
+        }
+    }
     // Motion and geometry are independent of the Gecko session lifecycle.
     static final class ChromeMotion {
         static float clamp(float fraction){return Math.max(0f,Math.min(1f,fraction));}

@@ -257,6 +257,9 @@ public class MainActivity extends Activity {
     private void applyChromeVisibility(boolean animate){
       if(topChromeSlot==null||bottomChromeSlot==null||progress==null)return;
       float target=fullscreen||scrollChrome.hidden()?0f:1f;
+      // Do not shift the native hit-test surface between a possible click's DOWN and UP.
+      // Explicit lifecycle/layout changes still settle immediately.
+      if(animate&&gecko!=null&&gecko.chromeTapHold.defer())return;
       if(animate&&chromeAnimator!=null&&chromeAnimator.isRunning()&&target==chromeTarget)return;
       cancelChromeAnimation();chromeTarget=target;
       if(!animate||closing||!foreground||!hasWindowFocus()||!root.isLaidOut()
@@ -1136,6 +1139,7 @@ public class MainActivity extends Activity {
     // Each event goes to Gecko once; normal scrolling, links and pinch zoom remain native.
     private final class PullRefreshView extends GeckoView {
       private TabSessionBinding.PullGesture pull;
+      private final TabSessionBinding.ChromeTapHold chromeTapHold=new TabSessionBinding.ChromeTapHold();
       private Tab target,loadingTab;
       private int generation;
       private float tapX,tapY;private long tapStarted;private boolean appTap;
@@ -1181,8 +1185,22 @@ public class MainActivity extends Activity {
         loadingTab=null;handler.removeCallbacks(loadingTimeout);
         if(pullIndicator!=null)pullIndicator.hide();
       }
+      private void beginChromeTap(MotionEvent e){
+        if(this!=gecko||!useDynamicWebViewport()||e.getPointerCount()!=1)return;
+        chromeTapHold.begin(e.getRawX(),e.getRawY());
+        if(chromeAnimator!=null&&chromeAnimator.isRunning()&&!chromeAnimator.isPaused())chromeAnimator.pause();
+      }
+      private void finishChromeTap(){
+        if(!chromeTapHold.held())return;
+        boolean deferred=chromeTapHold.finish();
+        if(this!=gecko||closing)return;
+        // A new scroll target may have arrived during the hold. Resolve it first,
+        // or continue the original animation from the exact paused position.
+        if(deferred)applyChromeVisibility(true);
+        if(chromeAnimator!=null&&chromeAnimator.isPaused())chromeAnimator.resume();
+      }
       private void resetPullVisual(){
-        stopPullLoading(loadingTab);cancelPull();
+        finishChromeTap();stopPullLoading(loadingTab);cancelPull();
       }
       private void finishPull(TabSessionBinding.PullGesture g){
         if(pull!=g)return;
@@ -1198,10 +1216,11 @@ public class MainActivity extends Activity {
         observeChromeGesture(this,e);
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
+          beginChromeTap(e);
           appTap=e.getPointerCount()==1;tapX=e.getRawX();tapY=e.getRawY();tapStarted=SystemClock.uptimeMillis();
           cancelPull();
           if(e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER||!canPullRefresh(active))return super.onTouchEvent(e);
-          final TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(e.getX(),e.getY(),dp(88),ViewConfiguration.get(MainActivity.this).getScaledTouchSlop());
+          final TabSessionBinding.PullGesture g=new TabSessionBinding.PullGesture(e.getRawX(),e.getRawY(),dp(88),ViewConfiguration.get(MainActivity.this).getScaledTouchSlop());
           pull=g;target=active;generation=displayGeneration;
           // This replaces (rather than duplicates) the normal Gecko ACTION_DOWN dispatch.
           onTouchEventForDetailResult(e).accept(detail->runOnUiThread(()->{
@@ -1216,6 +1235,10 @@ public class MainActivity extends Activity {
           return true;
         }
         float tapSlop=ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+        // Release the hold as soon as this is a swipe/pinch, not a click.
+        // A real click keeps the position stable until Gecko receives ACTION_UP.
+        if(action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1
+           ||(action==MotionEvent.ACTION_MOVE&&chromeTapHold.moved(e.getRawX(),e.getRawY(),tapSlop)))finishChromeTap();
         if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1
            ||Math.abs(e.getRawX()-tapX)>tapSlop||Math.abs(e.getRawY()-tapY)>tapSlop)appTap=false;
         if(action==MotionEvent.ACTION_UP){
@@ -1227,9 +1250,13 @@ public class MainActivity extends Activity {
         if(g!=null){
           if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||e.getPointerCount()!=1
              ||generation!=displayGeneration||!canPullRefresh(target)){cancelPull();g=null;}
-          else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){g.move(e.getX(),e.getY());updatePullVisual(g);}
+          else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){g.move(e.getRawX(),e.getRawY());updatePullVisual(g);}
         }
-        boolean handled=super.onTouchEvent(e);
+        // No synthetic click, coordinate remapping, or duplicate event dispatch.
+        // Gecko must use its actual surface origin for page hit-testing.
+        boolean handled;
+        try{handled=super.onTouchEvent(e);}
+        finally{if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)finishChromeTap();}
         if(action==MotionEvent.ACTION_UP&&g!=null){
           g.release();final TabSessionBinding.PullGesture ended=g;
           handler.post(()->finishPull(ended));
