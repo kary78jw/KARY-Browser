@@ -5,7 +5,7 @@ final class ResponsiveLayout {
     final int width,height;
     final boolean expanded;
     final int topBarHeight,bottomBarHeight,addressWidth,navWidth;
-    final int tabStripHeight,toolbarPadding,toolbarControlWidth,menuAnchorOffset;
+    final int tabStripHeight,toolbarPadding,toolbarVerticalPadding,addressFieldInset,toolbarControlWidth,menuAnchorOffset;
     final int tabColumns,tabGridWidth,tabGridPadding,tabMargin,tabCardHeight;
     final int homeWidth,homeColumns,homeTopPadding;
     final int dialogWidth,dialogBodyHeight,menuWidth,menuRowHeight;
@@ -15,10 +15,13 @@ final class ResponsiveLayout {
         width=Math.max(1,widthDp);height=Math.max(1,heightDp);
         // Short landscape phones keep their compact chrome; large resizable windows expand.
         expanded=width>=600&&height>=480;
-        topBarHeight=58;
+        topBarHeight=expanded?48:58;
         bottomBarHeight=expanded?0:60;
-        tabStripHeight=expanded?48:0;
+        tabStripHeight=expanded?40:0;
         toolbarPadding=expanded?10:8;
+        // Keep expanded navigation touch targets 48dp tall while visually insetting the address field.
+        toolbarVerticalPadding=expanded?0:7;
+        addressFieldInset=expanded?3:0;
         toolbarControlWidth=expanded?48:0;
         navWidth=expanded?5*toolbarControlWidth:-1;
         addressWidth=expanded?width-2*toolbarPadding-navWidth:-1;

@@ -62,13 +62,17 @@ final class ResponsiveLayoutTest {
         check(wide.stripTabWidth(4)==248);
         check(phone.tabStripHeight==0&&phone.bottomBarHeight==60&&phone.menuAnchorOffset==62);
         check(landscape.tabStripHeight==0&&landscape.bottomBarHeight==60);
-        check(smallTablet.tabStripHeight==48&&smallTablet.bottomBarHeight==0&&smallTablet.toolbarControlWidth==48);
-        check(wide.menuAnchorOffset==108&&wide.topBarHeight==58);
+        check(smallTablet.tabStripHeight==40&&smallTablet.bottomBarHeight==0&&smallTablet.toolbarControlWidth==48);
+        check(wide.menuAnchorOffset==90&&wide.topBarHeight==48);
         for(int w:new int[]{600,640,768,900,1200,1800}){
             ResponsiveLayout l=new ResponsiveLayout(w,720);
             check(l.addressWidth+5*l.toolbarControlWidth+2*l.toolbarPadding==w);
             check(l.addressWidth>=340&&l.bottomBarHeight==0);
+            check(l.tabStripHeight==40&&l.topBarHeight==48&&l.menuAnchorOffset==90);
+            check(l.topBarHeight-2*l.toolbarVerticalPadding==48&&l.addressFieldInset==3);
         }
+        check(!phone.expanded&&phone.toolbarVerticalPadding==7&&phone.addressFieldInset==0);
+        check(!landscape.expanded&&landscape.topBarHeight==58&&landscape.toolbarVerticalPadding==7);
         checkSavedPanel();
         checkTabResize();
         System.out.println("Responsive layout: "+checks+" checks passed");
@@ -80,17 +84,19 @@ final class ResponsiveLayoutTest {
                 if(l.expanded){
                     check(l.savedPanelWidth>=320&&l.savedPanelWidth<=420);
                     check(l.savedPanelWidth+l.savedPanelInset<w);
-                    check(l.savedPanelTop==l.menuAnchorOffset);
+                    check(l.savedPanelTop==l.menuAnchorOffset&&l.savedPanelTop==90);
+                    check(l.tabStripHeight==40&&l.topBarHeight==48&&l.toolbarVerticalPadding==0);
                     check(l.savedPanelHeight>0&&l.savedPanelHeight+l.savedPanelTop+l.savedPanelInset<=h);
                 }else{
                     check(l.savedPanelWidth==-1&&l.savedPanelHeight==-1);
                     check(l.savedPanelTop==0&&l.savedPanelInset==0);
+                    check(l.tabStripHeight==0&&l.topBarHeight==58&&l.toolbarVerticalPadding==7);
                 }
             }
         ResponsiveLayout landscape=new ResponsiveLayout(1200,800);
-        check(landscape.savedPanelWidth==372&&landscape.savedPanelHeight==668);
+        check(landscape.savedPanelWidth==372&&landscape.savedPanelHeight==686);
         ResponsiveLayout portrait=new ResponsiveLayout(800,1200);
-        check(portrait.savedPanelWidth==320&&portrait.savedPanelHeight==1068);
+        check(portrait.savedPanelWidth==320&&portrait.savedPanelHeight==1086);
         check(new ResponsiveLayout(599,800).savedPanelWidth==-1);
     }
     private static void checkTabResize(){

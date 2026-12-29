@@ -150,7 +150,11 @@ public class MainActivity extends Activity {
       responsive=next;
       if(changed){
         height(top,next.topBarHeight);height(bottom,next.bottomBarHeight);height(tabletTabStrip,next.tabStripHeight);
-        top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(next.toolbarPadding),dp(next.expanded?5:7),dp(next.toolbarPadding),dp(next.expanded?5:7));
+        top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(next.toolbarPadding),dp(next.toolbarVerticalPadding),dp(next.toolbarPadding),dp(next.toolbarVerticalPadding));
+        GradientDrawable fieldBackground=rounded(PANEL,9);
+        addressField.setBackground(next.addressFieldInset>0?new android.graphics.drawable.InsetDrawable(fieldBackground,0,dp(next.addressFieldInset),0,dp(next.addressFieldInset)):fieldBackground);
+        // Draw the pill slightly inset, but leave the controls at the full toolbar touch height.
+        addressField.setPadding(0,0,0,0);
         address.setTextSize(next.expanded?16:14);
         widthControl(shield,next.expanded?48:42);widthControl(refreshControl,next.expanded?48:42);
         placeNavigation(next);
