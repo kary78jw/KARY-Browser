@@ -77,6 +77,19 @@ public class TabSessionBindingTest {
         check(TabSessionBinding.previousHistoryIndex(history,3,2,"https://origin.test/a")==1);
         check(TabSessionBinding.previousHistoryIndex(history,3,1,"https://elsewhere.test/")==-1);
         check(TabSessionBinding.previousHistoryIndex(history,0,0,"https://origin.test/a")==-1);
+        // A -> new linked B -> C -> D must step D -> C -> B -> A.
+        List<String> linkedHistory=Arrays.asList("about:blank","https://link.test/b","https://link.test/c","https://link.test/d");
+        check(TabSessionBinding.backAction(true,true,linkedHistory,3)==TabSessionBinding.BackAction.HISTORY);
+        check(TabSessionBinding.backAction(true,true,linkedHistory,2)==TabSessionBinding.BackAction.HISTORY);
+        check(TabSessionBinding.backAction(true,true,linkedHistory,1)==TabSessionBinding.BackAction.OPENER);
+        check(TabSessionBinding.backAction(false,true,null,-1)==TabSessionBinding.BackAction.OPENER);
+        // Stale state must not cause a premature close, and independent tabs
+        // keep native history (including about:blank).
+        check(TabSessionBinding.backAction(true,true,null,-1)==TabSessionBinding.BackAction.HISTORY);
+        check(TabSessionBinding.backAction(true,true,linkedHistory,0)==TabSessionBinding.BackAction.HISTORY);
+        check(TabSessionBinding.backAction(true,false,linkedHistory,1)==TabSessionBinding.BackAction.HISTORY);
+        check(TabSessionBinding.backAction(false,false,null,-1)==TabSessionBinding.BackAction.DEFAULT);
+        check(TabSessionBinding.backAction(true,true,Arrays.asList("https://link.test/b","about:blank","https://link.test/c"),2)==TabSessionBinding.BackAction.HISTORY);
     }
     private static void testPullGestures(){
         // Use the input result from the actual touched scroll chain, even when

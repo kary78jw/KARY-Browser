@@ -27,6 +27,17 @@ final class TabSessionBinding {
         if(opener!=null&&opener!=closing&&tabs.contains(opener))return opener;
         return tabs.get(i+1<tabs.size()?i+1:i-1);
     }
+    enum BackAction { HISTORY, OPENER, DEFAULT }
+    // Native history always wins over closing a child tab. The only exception
+    // is a fresh linked window's synthetic leading about:blank entry: there
+    // is no real previous page in that window, so return to its live opener.
+    static BackAction backAction(boolean canGoBack,boolean hasOpener,List<String> entries,int current){
+        if(canGoBack){
+            if(!hasOpener||entries==null||current<=0||current>=entries.size())return BackAction.HISTORY;
+            for(int i=0;i<current;i++)if(!"about:blank".equalsIgnoreCase(entries.get(i)))return BackAction.HISTORY;
+        }
+        return hasOpener?BackAction.OPENER:BackAction.DEFAULT;
+    }
     // Use the exact captured history entry, never an unrelated neighboring URL.
     static int previousHistoryIndex(List<String> entries,int current,int preferred,String source){
         if(source==null||source.isEmpty()||current<=0||current>=entries.size())return -1;

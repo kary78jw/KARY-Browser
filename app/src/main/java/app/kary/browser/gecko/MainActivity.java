@@ -1852,10 +1852,21 @@ public class MainActivity extends Activity {
       if(active==null)return false;resetScrollChrome();
       if(linkedAppReturn!=null&&linkedAppReturn.from==active)linkedAppReturn=null;
       active.clearAppSource();
-      // A link-created window belongs to its opener, not to the global tab order.
-      // Back closes that window even if its landing page added redirect history.
-      if(linkedOpener(active)!=null){closeTab(active);return true;}
-      if(!active.home&&active.back&&active.session.isOpen()){active.dnsAttempt.complete();active.session.goBack();return true;}
+      // Visit each real history entry in the selected session before closing
+      // a linked tab. Only after its history is exhausted return to its opener.
+      Tab t=active;boolean hasOpener=linkedOpener(t)!=null;
+      boolean canGoBack=!t.home&&t.back&&t.session.isOpen();
+      ArrayList<String> entries=null;int index=-1;
+      if(canGoBack&&hasOpener&&stateMatchesUrl(t.lastSessionState,t.url)){
+        try{
+          GeckoSession.SessionState state=t.lastSessionState;
+          index=state.getCurrentIndex();entries=new ArrayList<>();
+          for(int i=0;i<=index;i++)entries.add(state.get(i).getUri());
+        }catch(RuntimeException ignored){entries=null;index=-1;}
+      }
+      TabSessionBinding.BackAction action=TabSessionBinding.backAction(canGoBack,hasOpener,entries,index);
+      if(action==TabSessionBinding.BackAction.HISTORY){t.dnsAttempt.complete();t.session.goBack();return true;}
+      if(action==TabSessionBinding.BackAction.OPENER){closeTab(t);return true;}
       if(!isHomePage(active)){home();return true;}return false;
     }
     private void setFull(boolean full){if(fullscreen==full)return;gecko.resetPullVisual();fullscreen=full;resetScrollChrome();if(full){previousOrientation=getRequestedOrientation();setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);}else setRequestedOrientation(previousOrientation);applyChromeVisibility();refreshTabletTabs();bars(full);}
