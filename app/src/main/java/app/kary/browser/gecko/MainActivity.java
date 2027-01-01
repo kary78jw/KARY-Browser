@@ -89,6 +89,8 @@ public class MainActivity extends Activity {
     private View homePanel;
     private EditText address,homeSearch;
     private final Runnable addressImeRequest=this::showAddressImeIfFocused;
+    private int addressImeAttempts;
+    private boolean addressDisplayRestoreDeferred;
     private View shield;
     private TextView tabsButton,back,forward,homeButton,menuButton;
     private ProgressBar progress;
@@ -257,7 +259,8 @@ public class MainActivity extends Activity {
     private boolean useDynamicWebViewport(){
       // Keep native home/recovery screens, the keyboard and fullscreen on ordinary measured bounds.
       return active!=null&&!active.home&&!active.deferred&&!active.recovery.lost()
-        &&BrowserRules.webUrl(active.url)&&!fullscreen&&!imeVisible&&!clearingBrowsingData;
+        &&BrowserRules.webUrl(active.url)&&!fullscreen&&!imeVisible&&!clearingBrowsingData
+        &&(address==null||!address.hasFocus());
     }
     private void setChromeFraction(float fraction,boolean moving){
       if(topChromeSlot==null||bottomChromeSlot==null||topChrome==null||content==null)return;
@@ -569,6 +572,10 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30){
           boolean keyboard=i.isVisible(WindowInsets.Type.ime());
           if(imeVisible!=keyboard){imeVisible=keyboard;resetScrollChrome();}
+          if(keyboard&&addressImeAttempts>0&&address!=null&&address.hasFocus()){
+            InputMethodManager input=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if(input!=null&&input.isActive(address))cancelAddressImeRequest();
+          }
           android.graphics.Insets x=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
           v.setPadding(fullscreen?0:x.left,fullscreen?0:x.top,fullscreen?0:x.right,fullscreen?0:x.bottom);
         }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
@@ -594,12 +601,22 @@ public class MainActivity extends Activity {
       tabletNavLeft=row();tabletNavLeft.setVisibility(View.GONE);top.addView(tabletNavLeft,new LinearLayout.LayoutParams(-2,-1));
       LinearLayout field=row();addressField=field;field.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);field.setBackground(rounded(PANEL,9));top.addView(field,new LinearLayout.LayoutParams(0,-1,1));
       tabletNavRight=row();tabletNavRight.setVisibility(View.GONE);top.addView(tabletNavRight,new LinearLayout.LayoutParams(-2,-1));
-      address=new EditText(this);address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+      address=new AddressEditor();address.setSingleLine(true);address.setTextSize(14);address.setTextColor(INK);address.setHint("검색 또는 주소 입력");address.setHintTextColor(MUTED);address.setSelectAllOnFocus(true);address.setBackgroundColor(Color.TRANSPARENT);address.setPadding(dp(6),0,dp(6),0);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setTextDirection(View.TEXT_DIRECTION_LTR);address.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
       defaultAddressHighlight=address.getHighlightColor();
       address.setFocusable(true);address.setFocusableInTouchMode(true);address.setShowSoftInputOnFocus(true);
       address.setOnFocusChangeListener((v,focused)->{
         presentAddress(focused);
-        if(focused)resetScrollChrome();else address.removeCallbacks(addressImeRequest);
+        if(focused){
+          // Ignore a black-frame sample scheduled before a native editor received focus.
+          displayGeneration++;
+          resetScrollChrome();
+        }else{
+          cancelAddressImeRequest();
+          resetScrollChrome();
+          if(addressDisplayRestoreDeferred){
+            addressDisplayRestoreDeferred=false;handler.post(this::restoreForegroundDisplay);
+          }else if(liveTab(active))scheduleDisplayCheck(active);
+        }
       });
       // A tap also covers an already-focused editor after the user dismisses the IME.
       // Leave native EditText touch/selection, long press and accessibility behavior intact.
@@ -632,25 +649,66 @@ public class MainActivity extends Activity {
       refreshResponsiveLayout();
     }
     private void bars(boolean full){if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else{c.show(WindowInsets.Type.systemBars());c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}}}else getWindow().getDecorView().setSystemUiVisibility(full?5894:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);if(!full)applyStatusAppearance();root.requestApplyInsets();}
+    // Retain native cursor, selection and long-press handling. A completed short tap
+    // explicitly opens the IME even if TextView's editor consumed the click.
+    private final class AddressEditor extends EditText {
+      private float downX,downY;
+      private long downTime;
+      private boolean shortTap;
+      AddressEditor(){super(MainActivity.this);}
+      @Override public boolean onTouchEvent(MotionEvent event){
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+          shortTap=event.getPointerCount()==1;downX=event.getX();downY=event.getY();downTime=event.getEventTime();
+        }else if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){
+          shortTap=false;
+        }else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
+          int slop=ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+          if(Math.abs(event.getX()-downX)>slop||Math.abs(event.getY()-downY)>slop)shortTap=false;
+        }
+        boolean tap=action==MotionEvent.ACTION_UP&&shortTap
+          &&event.getEventTime()-downTime<ViewConfiguration.getLongPressTimeout();
+        if(action==MotionEvent.ACTION_UP)shortTap=false;
+        boolean handled=super.onTouchEvent(event);
+        if(tap)openAddressKeyboard();
+        return handled;
+      }
+    }
+    private void cancelAddressImeRequest(){
+      addressImeAttempts=0;handler.removeCallbacks(addressImeRequest);
+    }
     private void openAddressKeyboard(){
-      if(closing||!foreground||fullscreen||address==null||!address.isShown()||!address.hasWindowFocus())return;
+      if(closing||clearingBrowsingData||!foreground||fullscreen||address==null
+        ||!address.isShown()||!address.hasWindowFocus())return;
       if(!address.hasFocus()&&!address.requestFocus())return;
+      // Coalesce the normal click and the explicit short-tap callback.
+      if(addressImeAttempts>0)return;
       resetScrollChrome();
-      // Wait until the editor focus and input connection have been established.
-      address.removeCallbacks(addressImeRequest);address.post(addressImeRequest);
+      addressImeAttempts=3;handler.post(addressImeRequest);
     }
     private void showAddressImeIfFocused(){
-      if(closing||!foreground||fullscreen||address==null||!address.isAttachedToWindow()
-        ||!address.isShown()||!address.hasFocus()||!address.hasWindowFocus())return;
-      if(Build.VERSION.SDK_INT>=30){
-        WindowInsetsController controller=address.getWindowInsetsController();
-        if(controller!=null){controller.show(WindowInsets.Type.ime());return;}
+      if(addressImeAttempts<=0||closing||clearingBrowsingData||!foreground||fullscreen||address==null
+        ||!address.isAttachedToWindow()||!address.isShown()||!address.hasFocus()||!address.hasWindowFocus()){
+        cancelAddressImeRequest();return;
       }
       InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
-      if(keyboard!=null)keyboard.showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);
+      if(keyboard==null){cancelAddressImeRequest();return;}
+      boolean served=keyboard.isActive(address);
+      if(Build.VERSION.SDK_INT>=30&&imeVisible&&served){cancelAddressImeRequest();return;}
+      // Gecko may still be the served editor for the first frame after a focus
+      // change. Reconnect the native address input instead of showing Gecko's IME.
+      if(!served)keyboard.restartInput(address);
+      boolean accepted=keyboard.showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);
+      if(Build.VERSION.SDK_INT>=30){
+        WindowInsetsController controller=address.getWindowInsetsController();
+        if(controller!=null)controller.show(WindowInsets.Type.ime());
+      }else if(accepted&&keyboard.isActive(address)){cancelAddressImeRequest();return;}
+      // The insets callback confirms a visible keyboard on Android 11+. Retry only
+      // within this one tap and stop after a small bounded number of attempts.
+      if(--addressImeAttempts>0)handler.postDelayed(addressImeRequest,110L);
     }
     private void hideKey(){
-      address.removeCallbacks(addressImeRequest);
+      cancelAddressImeRequest();
       InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
       if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
       address.clearFocus();if(homeSearch!=null)homeSearch.clearFocus();root.requestFocus();
@@ -1604,6 +1662,7 @@ public class MainActivity extends Activity {
     private boolean displayCheckTarget(Tab t,int generation){
       return generation==displayGeneration&&liveTab(t)&&active==t&&!t.home&&!t.deferred
         &&t.pendingUrl==null&&!t.waitingRecoveryPage&&t.progress>=100&&!t.playing&&foregroundReady()
+        &&!imeVisible&&(address==null||!address.hasFocus())
         &&tabsDialog==null&&gecko.getVisibility()==View.VISIBLE&&gecko.isAttachedToWindow()
         &&gecko.getSession()==t.session&&t.session.isOpen();
     }
@@ -2549,8 +2608,15 @@ public class MainActivity extends Activity {
       if(!foregroundReady())return;
       boolean returning=overviewReturn;
       finishOverviewReturn();
-      boolean refreshDisplay=foregroundDisplay.take(foreground,hasWindowFocus(),tabsDialog!=null);
       if(restoreLinkedAppReturn())return;
+      // Keep an already-bound live surface untouched while the native address
+      // editor has focus; replay the pending foreground repair on focus loss.
+      if(address!=null&&address.hasFocus()&&liveTab(active)&&!active.home&&!active.deferred
+        &&!active.recovery.lost()&&active.session.isOpen()&&gecko.getSession()==active.session
+        &&gecko.getVisibility()==View.VISIBLE&&gecko.isAttachedToWindow()){
+        addressDisplayRestoreDeferred=true;return;
+      }
+      boolean refreshDisplay=foregroundDisplay.take(foreground,hasWindowFocus(),tabsDialog!=null);
       if(!liveTab(active)||active.home||active.deferred||tabsDialog!=null)return;
       Tab t=active;
       if(t.recovery.lost()){recoverLostTab(t,false);return;}
@@ -2573,7 +2639,7 @@ public class MainActivity extends Activity {
       super.onResume();foregroundDisplay.resume();handler.post(this::restoreForegroundDisplay);
     }
     @Override protected void onPause(){
-      if(address!=null)address.removeCallbacks(addressImeRequest);
+      cancelAddressImeRequest();
       if(linkedAppReturn!=null)linkedAppReturn.left=true;
       foregroundDisplay.pause();displayGeneration++;applyChromeVisibility();
       if(active!=null){active.restoreWatchdog.disarm();active.appLinkGesture.clear();}persistTabs();
@@ -2583,7 +2649,7 @@ public class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
       super.onWindowFocusChanged(focused);
       if(!focused&&linkedAppReturn!=null)linkedAppReturn.left=true;
-      if(!focused&&address!=null)address.removeCallbacks(addressImeRequest);
+      if(!focused)cancelAddressImeRequest();
       if(!focused&&gecko!=null){if(active!=null)active.restoreWatchdog.disarm();gecko.resetPullVisual();scrollChrome.cancelGesture();}
       if(focused&&!closing)handler.post(this::restoreForegroundDisplay);
     }
